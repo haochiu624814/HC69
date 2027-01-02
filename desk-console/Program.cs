@@ -150,9 +150,13 @@ public class Settings
                     FocusLaunchPaths.Add(val);
                 }
             }
+            if (Opacity < 0.2 || Opacity > 1.0 || double.IsNaN(Opacity)) Opacity = 0.88;
+            if (ChimeVolume < 0) ChimeVolume = 0;
+            if (ChimeVolume > 100) ChimeVolume = 100;
         }
-        catch
+        catch (Exception ex)
         {
+            ErrorLog.Write("設定檔讀取失敗，改用預設值", ex);
         }
     }
 
@@ -464,58 +468,242 @@ public static class NativeMethods
     }
 }
 
+    public static class AppInfo
+    {
+        public const string Version = "1.3";
+    }
+
+    public static class ErrorLog
+    {
+        public
+ static string LogPath()
+        {
+            try
+            {
+                string appDataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DeskConsole");
+                if (!Directory.Exists(appDataDir))
+                {
+                    Directory.CreateDirectory(appDataDir);
+                }
+                return Path.Combine(appDataDir, "error.log");
+            }
+            catch
+            {
+                try
+                {
+                    string exeDir = AppDomain.CurrentDomain.BaseDirectory;
+                    return Path.Combine(exeDir, "error.log");
+                }
+                catch
+                {
+                    return "error.log";
+                }
+            }
+        }
+
+        public static void Write(string context, Exception ex)
+        {
+            try
+            {
+                string path = LogPath();
+                string logMessage = string.Format("[{0}] 情境: {1}{2}例外類型: {3}{2}訊息: {4}{2}堆疊追蹤:{2}{5}{2}{2}",
+                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
+                    context,
+                    Environment.NewLine,
+                    ex != null ? ex.GetType().ToString() : "無",
+                    ex != null ? ex.Message : "無",
+                    ex != null ? ex.StackTrace : "無");
+
+                File.AppendAllText(path, logMessage);
+            }
+            catch
+            {
+            }
+        }
+
+        public static void Stage(string stage)
+        {
+            try
+            {
+                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DeskConsole");
+                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                File.AppendAllText(Path.Combine(dir, "startup.log"),
+                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " v" + AppInfo.Version + " " + stage + Environment.NewLine);
+            }
+            catch
+            {
+            }
+        }
+
+        public static void ShowFatal(string context, Exception ex)
+        {
+            try
+            {
+                Write(context, ex);
+                string path = LogPath();
+                string message = string.Format("應用程式發生嚴重錯誤。\n情境: {0}\n錯誤: {1}\n\n詳細記錄已儲存至:\n{2}",
+                    context,
+                    ex != null ? ex.Message : "未知錯誤",
+                    path);
+                MessageBox.Show(message, "DeskConsole 嚴重錯誤", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    public static class SingleInstance
+    {
+        private const string MutexName = "DeskConsole_SingleInstance_Mutex_7C3A91";
+        private const string EventName = "DeskConsole_ShowConsole_Event_7C3A91";
+
+        private static System.Threading.Mutex s_mutex;
+        private static System.Threading.EventWaitHandle s_eventWaitHandle;
+        private static System.Threading.Thread s_listenerThread;
+
+        public static bool TryAcquire()
+        {
+            try
+            {
+                bool createdNew;
+                s_mutex = new System.Threading.Mutex(true, MutexName, out createdNew);
+                if (!createdNew)
+                {
+                    try
+                    {
+                        System.Threading.EventWaitHandle existingEvent = System.Threading.EventWaitHandle.OpenExisting(EventName);
+                        existingEvent.Set();
+                    }
+                    catch
+                    {
+                        try
+                        {
+                            System.Threading.EventWaitHandle fallbackEvent = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.AutoReset, EventName);
+                            fallbackEvent.Set();
+                        }
+                        catch
+                        {
+                        }
+                    }
+                    return false;
+                }
+
+                s_eventWaitHandle = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.AutoReset, EventName);
+                return true;
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
+        public static void StartListener(Action onSignal)
+        {
+            try
+            {
+                if (s_eventWaitHandle == null)
+                {
+                    return;
+                }
+
+                s_listenerThread = new System.Threading.Thread(new System.Threading.ThreadStart(delegate
+                {
+                    try
+                    {
+                        while (true)
+                        {
+                            if (s_eventWaitHandle == null)
+                            {
+                                break;
+                            }
+                            s_eventWaitHandle.WaitOne();
+                            if (onSignal != null)
+                            {
+                                try
+                                {
+                                    onSignal();
+                                }
+                                catch
+                                {
+                                }
+                            }
+                        }
+                    }
+                    catch
+                    {
+                    }
+                }));
+
+                s_listenerThread.IsBackground = true;
+                s_listenerThread.Start();
+            }
+            catch
+            {
+            }
+        }
+    }
+
 static class Program
 {
-    private static System.Threading.Mutex mutex;
-
     [STAThread]
     static void Main(string[] args)
     {
-        bool createdNew = false;
         try
         {
-            mutex = new System.Threading.Mutex(true, "DeskConsole_SingleInstance_Mutex_7C3A91", out createdNew);
-        }
-        catch
-        {
-            createdNew = true;
-        }
-
-        if (!createdNew)
-        {
-            MessageBox.Show("DeskConsole 已經在執行中", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-
-        Application.EnableVisualStyles();
-        Application.SetCompatibleTextRenderingDefault(false);
-
-        bool startTray = false;
-        if (args != null)
-        {
-            for (int i = 0; i < args.Length; i++)
+            Application.ThreadException += delegate(object sender, System.Threading.ThreadExceptionEventArgs e)
             {
-                if (args[i] != null && args[i].ToLowerInvariant() == "--tray")
+                ErrorLog.ShowFatal("UI 執行緒未處理例外", e.Exception);
+            };
+            AppDomain.CurrentDomain.UnhandledException += delegate(object sender, UnhandledExceptionEventArgs e)
+            {
+                ErrorLog.Write("未處理例外", e.ExceptionObject as Exception);
+            };
+
+            ErrorLog.Stage("啟動開始");
+            if (!SingleInstance.TryAcquire())
+            {
+                // 已有執行中的實例：已送出訊號叫它顯示主控台，本程序直接結束
+                return;
+            }
+
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+
+            bool startTray = false;
+            if (args != null)
+            {
+                for (int i = 0; i < args.Length; i++)
                 {
-                    startTray = true;
+                    if (args[i] != null && args[i].ToLowerInvariant() == "--tray")
+                    {
+                        startTray = true;
+                    }
                 }
             }
-        }
 
-        MainForm mainForm = new MainForm(startTray);
-        if (args != null)
-        {
-            for (int i = 0; i < args.Length; i++)
+            ErrorLog.Stage("單一實例檢查通過，建立主視窗");
+            MainForm mainForm = new MainForm(startTray);
+            ErrorLog.Stage("主視窗建立完成，進入訊息迴圈");
+            SingleInstance.StartListener(delegate { mainForm.ActivateFromSecondInstance(); });
+            if (args != null)
             {
-                string a = args[i] == null ? "" : args[i].ToLowerInvariant();
-                if (a.StartsWith("--page=") || a == "--mini" || a == "--settings")
+                for (int i = 0; i < args.Length; i++)
                 {
-                    string dbg = a;
-                    mainForm.Shown += delegate { mainForm.DebugNavigate(dbg); };
+                    string a = args[i] == null ? "" : args[i].ToLowerInvariant();
+                    if (a.StartsWith("--page=") || a == "--mini" || a == "--settings")
+                    {
+                        string dbg = a;
+                        mainForm.Shown += delegate { mainForm.DebugNavigate(dbg); };
+                    }
                 }
             }
+            Application.Run(mainForm);
         }
-        Application.Run(mainForm);
+        catch (Exception ex)
+        {
+            ErrorLog.ShowFatal("程式啟動失敗", ex);
+        }
     }
 }
 
@@ -523,19 +711,91 @@ static class Program
 public static class AppIcon
 {
     private static Icon cached;
+
     public static Icon Get()
     {
-        if (cached != null) return cached;
+        if (cached != null)
+        {
+            return cached;
+        }
+
         try
         {
-            cached = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            using (var bmp = new Bitmap(64, 64))
+            {
+                using (var g = Graphics.FromImage(bmp))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+
+                    using (var bgBrush = new SolidBrush(Color.FromArgb(20, 21, 28)))
+                    {
+                        using (var path = new GraphicsPath())
+                        {
+                            var rect = new Rectangle(0, 0, 64, 64);
+                            int radius = 12;
+                            path.AddArc(rect.X, rect.Y, radius, radius, 180, 90);
+                            path.AddArc(rect.Right - radius, rect.Y, radius, radius, 270, 90);
+                            path.AddArc(rect.Right - radius, rect.Bottom - radius, radius, radius, 0, 90);
+                            path.AddArc(rect.X, rect.Bottom - radius, radius, radius, 90, 90);
+                            path.CloseFigure();
+                            g.FillPath(bgBrush, path);
+                        }
+                    }
+
+                    using (var pen = new Pen(Color.FromArgb(45, 212, 191), 6f))
+                    {
+                        pen.StartCap = LineCap.Round;
+                        pen.EndCap = LineCap.Round;
+                        var arcRect = new Rectangle(12, 12, 40, 40);
+                        g.DrawArc(pen, arcRect, 135, 270);
+                    }
+
+                    using (var needlePen = new Pen(Color.FromArgb(45, 212, 191), 3f))
+                    {
+                        needlePen.StartCap = LineCap.Round;
+                        needlePen.EndCap = LineCap.Round;
+                        g.DrawLine(needlePen, 32, 32, 46, 18);
+                    }
+
+                    using (var dotBrush = new SolidBrush(Color.FromArgb(45, 212, 191)))
+                    {
+                        g.FillEllipse(dotBrush, 29, 29, 6, 6);
+                    }
+                }
+
+                IntPtr hIcon = bmp.GetHicon();
+                try
+                {
+                    using (var tempIcon = Icon.FromHandle(hIcon))
+                    {
+                        cached = (Icon)tempIcon.Clone();
+                    }
+                }
+                finally
+                {
+                    try { NativeMethods.DestroyIcon(hIcon); } catch { }
+                }
+
+                return cached;
+            }
         }
-        catch { }
-        if (cached == null)
+        catch
         {
-            try { cached = SystemIcons.Application; } catch { }
+            try
+            {
+                return (Icon)SystemIcons.Application.Clone();
+            }
+            catch
+            {
+                return null;
+            }
         }
-        return cached;
+    }
+
+    private static class NativeMethods
+    {
+        [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+        public static extern bool DestroyIcon(IntPtr hIcon);
     }
 }
 
@@ -981,25 +1241,31 @@ public class MainForm : Form
     public MainForm(bool startTray)
     {
         settings = new Settings();
-        settings.Load();
+        try { settings.Load(); ErrorLog.Stage("設定載入完成"); }
+        catch (Exception ex) { ErrorLog.Write("設定載入失敗，使用預設值", ex); settings = new Settings(); }
 
-        chimeEngine = new ChimeEngine(settings);
-        dockForm = new DockForm(settings);
+        try { chimeEngine = new ChimeEngine(settings); }
+        catch (Exception ex) { ErrorLog.Write("報時引擎初始化失敗", ex); try { chimeEngine = new ChimeEngine(new Settings()); } catch { } }
+
+        try { dockForm = new DockForm(settings); ErrorLog.Stage("Dock 建立完成"); }
+        catch (Exception ex) { ErrorLog.Write("Dock 建立失敗", ex); }
 
         InitializeComponentLayout();
+        ErrorLog.Stage("主視窗版面建立完成");
 
-        ApplySettingsToUI();
+        try { ApplySettingsToUI(); } catch (Exception ex) { ErrorLog.Write("套用設定到介面失敗", ex); }
 
-        RegisterHotkeys();
+        try { RegisterHotkeys(); ErrorLog.Stage("快捷鍵註冊完成"); }
+        catch (Exception ex) { ErrorLog.Write("快捷鍵註冊失敗", ex); }
 
         timer = new Timer();
         timer.Interval = 1000;
         timer.Tick += new EventHandler(OnTimerTick);
         timer.Start();
 
-        if (settings.DockVisible)
+        if (settings.DockVisible && dockForm != null)
         {
-            try { dockForm.Show(); } catch { }
+            try { dockForm.Show(); } catch (Exception ex) { ErrorLog.Write("Dock 顯示失敗", ex); }
         }
 
         if (startTray)
@@ -1017,8 +1283,8 @@ public class MainForm : Form
         this.FormBorderStyle = FormBorderStyle.FixedSingle;
         this.MaximizeBox = false;
         this.MinimizeBox = true;
-        this.Text = "DeskConsole 主控台";
-        this.Icon = AppIcon.Get();
+        this.Text = "DeskConsole 主控台 v" + AppInfo.Version;
+        try { Icon ic = AppIcon.Get(); if (ic != null) this.Icon = ic; } catch { }
         this.BackColor = Theme.Bg;
         this.Font = Theme.F(10, false);
 
@@ -1037,7 +1303,7 @@ public class MainForm : Form
         audioPanel = new AudioMixerPanel();
 
         Label lblAppTitle = new Label();
-        lblAppTitle.Text = "DeskConsole";
+        lblAppTitle.Text = "DeskConsole v" + AppInfo.Version;
         lblAppTitle.Font = Theme.F(11, true);
         lblAppTitle.ForeColor = Theme.Accent;
         lblAppTitle.Location = new System.Drawing.Point(16, 12);
@@ -1109,7 +1375,7 @@ public class MainForm : Form
         BuildFocusPage();
         BuildSettingsPage();
 
-        SetupTray();
+        try { SetupTray(); ErrorLog.Stage("系統匣建立完成"); } catch (Exception ex) { ErrorLog.Write("系統匣建立失敗", ex); }
         ShowPage(0);
         this.ResumeLayout(true);
         lblAppTitle.BringToFront();
@@ -1433,7 +1699,8 @@ public class MainForm : Form
 
         if (index == 1 && audioPanel != null)
         {
-            audioPanel.RefreshMixer();
+            try { audioPanel.EnsureStarted(); } catch { }
+            try { audioPanel.RefreshMixer(); } catch { }
         }
     }
 
@@ -1475,7 +1742,7 @@ public class MainForm : Form
         catch
         {
         }
-        trayIcon.Text = "DeskConsole";
+        trayIcon.Text = "DeskConsole v" + AppInfo.Version;
         trayIcon.ContextMenuStrip = trayMenu;
         trayIcon.Visible = true;
         trayIcon.DoubleClick += new EventHandler(OnTrayToggleConsole);
@@ -1615,6 +1882,26 @@ public class MainForm : Form
         this.Activate();
     }
 
+    public void ActivateFromSecondInstance()
+    {
+        try
+        {
+            if (this.IsDisposed) return;
+            if (this.InvokeRequired)
+            {
+                this.BeginInvoke(new MethodInvoker(ActivateFromSecondInstance));
+                return;
+            }
+            RestoreConsole();
+            this.BringToFront();
+            this.Activate();
+        }
+        catch (Exception ex)
+        {
+            ErrorLog.Write("第二實例喚醒主控台失敗", ex);
+        }
+    }
+
     private void ExitApp()
     {
         exiting = true;
@@ -1640,6 +1927,7 @@ public class MainForm : Form
     private void ToggleDock()
     {
         settings.DockVisible = !settings.DockVisible;
+        if (dockForm == null) return;
         if (settings.DockVisible)
         {
             try { dockForm.Show(); } catch { }
@@ -2763,15 +3051,18 @@ public class MainForm : Form
             this.timerRefresh = new System.Windows.Forms.Timer();
             this.timerRefresh.Interval = 4000;
             this.timerRefresh.Tick += new EventHandler(OnTimerTick);
-            this.timerRefresh.Start();
+            // 音訊 COM 延遲到音控台頁面首次開啟才初始化，避免啟動時原生層崩潰拖垮整個程式
+        }
 
-            try
-            {
-                RefreshMixer();
-            }
-            catch
-            {
-            }
+        private bool audioStarted = false;
+
+        public void EnsureStarted()
+        {
+            if (audioStarted) return;
+            audioStarted = true;
+            try { this.timerRefresh.Start(); } catch { }
+            try { RefreshMixer(); }
+            catch (Exception ex) { ErrorLog.Write("音控台首次初始化失敗", ex); }
         }
 
         private void OnTrackBarMouseDown(object sender, MouseEventArgs e)

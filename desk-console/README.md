@@ -33,7 +33,13 @@ Windows 桌面主控台（C# WinForms，.NET Framework 4.8，單一檔案 `Progr
 Windows（.NET Framework csc）：
 
 ```
-C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /target:winexe /win32icon:DeskConsole.ico /out:DeskConsole.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll Program.cs
+C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /target:winexe /out:DeskConsole.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll Program.cs
 ```
+
+## 版本紀錄
+
+- **v1.3**：修正 v1.1 在部分 Windows 上雙擊完全無反應（靜默啟動失敗）。拿掉 win32icon 嵌入（圖示改執行時繪製；代價：檔案總管裡 exe 本身是預設圖示，工作列/系統匣/小資訊塊仍是專屬圖示）、音訊 COM 延遲到首次開啟音控台頁面才初始化、啟動全程 try/catch＋`%AppData%\DeskConsole\error.log` 與 `startup.log` 階段記錄、主視窗標題顯示版本號。再次雙擊 exe 會喚醒已執行中的主控台（單一實例訊號），不再只是提示已在執行。
+- **v1.1**：手機 App 風 UI、小資訊塊、專屬圖示；修報時試聽、黑屏螢幕選擇、音控台各程式音量。
+- **v1.0**：初版（主控台、音控台、黑屏、Dock、報時、專注模式）。
 
 授權：MIT（見 repo 根目錄 LICENSE，Copyright (c) 2026 HC69）

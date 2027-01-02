@@ -3,6 +3,7 @@
 using System;
 using System.IO;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 using System.Runtime.InteropServices;
 using System.Collections.Generic;
@@ -31,6 +32,8 @@ public class Settings
     public string DockSide = "Right";
     public int BlackoutMonitor = -1;
     public bool DockVisible = true;
+    public int MiniX = -1;
+    public int MiniY = -1;
 
     public List<ShortcutGroup> Groups = new List<ShortcutGroup>();
 
@@ -109,6 +112,8 @@ public class Settings
                 else if (key == "dockside") DockSide = val;
                 else if (key == "blackoutmonitor") int.TryParse(val, out BlackoutMonitor);
                 else if (key == "dockvisible") bool.TryParse(val, out DockVisible);
+                else if (key == "minix") int.TryParse(val, out MiniX);
+                else if (key == "miniy") int.TryParse(val, out MiniY);
                 else if (key == "chimeenabled") bool.TryParse(val, out ChimeEnabled);
                 else if (key == "chimehalfhour") bool.TryParse(val, out ChimeHalfHour);
                 else if (key == "chimeallday") bool.TryParse(val, out ChimeAllDay);
@@ -166,6 +171,8 @@ public class Settings
             lines.Add("dockSide=" + DockSide);
             lines.Add("blackoutMonitor=" + BlackoutMonitor);
             lines.Add("dockVisible=" + DockVisible.ToString());
+            lines.Add("miniX=" + MiniX);
+            lines.Add("miniY=" + MiniY);
             lines.Add("chimeEnabled=" + ChimeEnabled.ToString());
             lines.Add("chimeHalfHour=" + ChimeHalfHour.ToString());
             lines.Add("chimeAllDay=" + ChimeAllDay.ToString());
@@ -495,9 +502,413 @@ static class Program
             }
         }
 
-        Application.Run(new MainForm(startTray));
+        MainForm mainForm = new MainForm(startTray);
+        if (args != null)
+        {
+            for (int i = 0; i < args.Length; i++)
+            {
+                string a = args[i] == null ? "" : args[i].ToLowerInvariant();
+                if (a.StartsWith("--page=") || a == "--mini" || a == "--settings")
+                {
+                    string dbg = a;
+                    mainForm.Shown += delegate { mainForm.DebugNavigate(dbg); };
+                }
+            }
+        }
+        Application.Run(mainForm);
     }
 }
+
+
+public static class AppIcon
+{
+    private static Icon cached;
+    public static Icon Get()
+    {
+        if (cached != null) return cached;
+        try
+        {
+            cached = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        }
+        catch { }
+        if (cached == null)
+        {
+            try { cached = SystemIcons.Application; } catch { }
+        }
+        return cached;
+    }
+}
+
+    public static class Theme
+    {
+        public static readonly Color Bg = Color.FromArgb(0x14, 0x15, 0x1C);
+        public static readonly Color Card = Color.FromArgb(0x1F, 0x21, 0x2B);
+        public static readonly Color CardBorder = Color.FromArgb(0x2C, 0x2F, 0x3D);
+        public static readonly Color Accent = Color.FromArgb(0x2D, 0xD4, 0xBF);
+        public static readonly Color Accent2 = Color.FromArgb(0xFB, 0xBF, 0x24);
+        public static readonly Color TextMain = Color.FromArgb(0xF2, 0xF3, 0xF7);
+        public static readonly Color TextSub = Color.FromArgb(0x9A, 0xA0, 0xB4);
+        public static readonly Color Danger = Color.FromArgb(0xF8, 0x71, 0x71);
+        public static readonly Color Success = Color.FromArgb(0x34, 0xD3, 0x99);
+
+        public static Font F(float size, bool bold)
+        {
+            FontStyle style = bold ? FontStyle.Bold : FontStyle.Regular;
+            return new Font("Microsoft JhengHei", size, style);
+        }
+    }
+
+    public class CardPanel : Panel
+    {
+        public CardPanel()
+        {
+            this.SetStyle(ControlStyles.AllPaintingInWmPaint |
+                          ControlStyles.UserPaint |
+                          ControlStyles.OptimizedDoubleBuffer |
+                          ControlStyles.ResizeRedraw, true);
+            this.UpdateStyles();
+            this.BackColor = Color.Transparent;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            Rectangle rect = new Rectangle(0, 0, this.Width - 1, this.Height - 1);
+            int radius = 16;
+
+            using (GraphicsPath path = GetRoundedRectanglePath(rect, radius))
+            using (SolidBrush brush = new SolidBrush(Theme.Card))
+            using (Pen pen = new Pen(Theme.CardBorder, 1f))
+            {
+                g.FillPath(brush, path);
+                g.DrawPath(pen, path);
+            }
+        }
+
+        private GraphicsPath GetRoundedRectanglePath(Rectangle rect, int radius)
+        {
+            GraphicsPath path = new GraphicsPath();
+            int diameter = radius * 2;
+            path.StartFigure();
+            path.AddArc(rect.X, rect.Y, diameter, diameter, 180, 90);
+            path.AddArc(rect.Right - diameter, rect.Y, diameter, diameter, 270, 90);
+            path.AddArc(rect.Right - diameter, rect.Bottom - diameter, diameter, diameter, 0, 90);
+            path.AddArc(rect.X, rect.Bottom - diameter, diameter, diameter, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+    }
+
+    public class MiniBlockForm : Form
+    {
+        private Settings settings;
+        private Action restoreAction;
+        private Action openSettingsAction;
+        private Action toggleBlackoutAction;
+        private Action toggleFocusAction;
+        private Action exitAppAction;
+
+        private bool isDragging;
+        private Point dragStartPoint;
+        private bool hasMoved;
+
+        private PictureBox pbIcon;
+        private Label lblClock;
+        private Label lblCpu;
+        private Label lblRam;
+        private Label lblFocus;
+        private Label lblChime;
+
+        public MiniBlockForm(Settings settings, Action restore, Action openSettings, Action toggleBlackout, Action toggleFocus, Action exitApp)
+        {
+            this.settings = settings;
+            this.restoreAction = restore;
+            this.openSettingsAction = openSettings;
+            this.toggleBlackoutAction = toggleBlackout;
+            this.toggleFocusAction = toggleFocus;
+            this.exitAppAction = exitApp;
+
+            this.Width = 300;
+            this.Height = 118;
+            this.FormBorderStyle = FormBorderStyle.None;
+            this.ShowInTaskbar = false;
+            this.TopMost = false;
+            this.StartPosition = FormStartPosition.Manual;
+            this.BackColor = Theme.Bg;
+
+            try
+            {
+                this.Opacity = settings.Opacity;
+            }
+            catch
+            {
+                this.Opacity = 1.0;
+            }
+
+            this.SetStyle(ControlStyles.AllPaintingInWmPaint |
+                          ControlStyles.UserPaint |
+                          ControlStyles.OptimizedDoubleBuffer |
+                          ControlStyles.ResizeRedraw, true);
+            this.UpdateStyles();
+
+            InitializeCustomComponents();
+            SetupContextMenu();
+            SetupDragEvents(this);
+
+            Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+            if (settings.MiniX >= 0 && settings.MiniY >= 0)
+            {
+                int x = Math.Max(wa.Left, Math.Min(settings.MiniX, wa.Right - this.Width));
+                int y = Math.Max(wa.Top, Math.Min(settings.MiniY, wa.Bottom - this.Height));
+                this.Location = new Point(x, y);
+            }
+            else
+            {
+                this.Location = new Point(wa.Right - this.Width - 16, wa.Bottom - this.Height - 16);
+            }
+        }
+
+        private void InitializeCustomComponents()
+        {
+            Panel cardPanel = new CardPanel();
+            cardPanel.Dock = DockStyle.Fill;
+            SetupDragEvents(cardPanel);
+
+            Panel accentBar = new Panel();
+            accentBar.Width = 4;
+            accentBar.Height = this.Height - 20;
+            accentBar.Location = new Point(8, 10);
+            accentBar.BackColor = Theme.Accent;
+            SetupDragEvents(accentBar);
+            cardPanel.Controls.Add(accentBar);
+
+            pbIcon = new PictureBox();
+            pbIcon.Size = new Size(32, 32);
+            pbIcon.Location = new Point(20, 16);
+            pbIcon.SizeMode = PictureBoxSizeMode.Zoom;
+            try
+            {
+                Icon appIcon = AppIcon.Get();
+                if (appIcon != null)
+                {
+                    pbIcon.Image = appIcon.ToBitmap();
+                }
+            }
+            catch
+            {
+            }
+            SetupDragEvents(pbIcon);
+            cardPanel.Controls.Add(pbIcon);
+
+            lblClock = new Label();
+            lblClock.Font = Theme.F(14f, true);
+            lblClock.ForeColor = Theme.TextMain;
+            lblClock.Location = new Point(62, 12);
+            lblClock.Size = new Size(120, 26);
+            lblClock.Text = "00:00:00";
+            lblClock.BackColor = Theme.Card;
+            SetupDragEvents(lblClock);
+            cardPanel.Controls.Add(lblClock);
+
+            lblCpu = new Label();
+            lblCpu.Font = Theme.F(9f, false);
+            lblCpu.ForeColor = Theme.TextSub;
+            lblCpu.Location = new Point(190, 14);
+            lblCpu.Size = new Size(95, 20);
+            lblCpu.Text = "CPU: 0%";
+            lblCpu.TextAlign = ContentAlignment.TopRight;
+            lblCpu.BackColor = Theme.Card;
+            SetupDragEvents(lblCpu);
+            cardPanel.Controls.Add(lblCpu);
+
+            lblRam = new Label();
+            lblRam.Font = Theme.F(9f, false);
+            lblRam.ForeColor = Theme.TextSub;
+            lblRam.Location = new Point(190, 36);
+            lblRam.Size = new Size(95, 20);
+            lblRam.Text = "RAM: 0%";
+            lblRam.TextAlign = ContentAlignment.TopRight;
+            lblRam.BackColor = Theme.Card;
+            SetupDragEvents(lblRam);
+            cardPanel.Controls.Add(lblRam);
+
+            lblFocus = new Label();
+            lblFocus.Font = Theme.F(9f, false);
+            lblFocus.ForeColor = Theme.TextMain;
+            lblFocus.Location = new Point(62, 58);
+            lblFocus.Size = new Size(225, 20);
+            lblFocus.Text = "專注模式: 關閉";
+            lblFocus.BackColor = Theme.Card;
+            SetupDragEvents(lblFocus);
+            cardPanel.Controls.Add(lblFocus);
+
+            lblChime = new Label();
+            lblChime.Font = Theme.F(8.5f, false);
+            lblChime.ForeColor = Theme.TextSub;
+            lblChime.Location = new Point(62, 80);
+            lblChime.Size = new Size(225, 20);
+            lblChime.Text = "下次整點報時: --:--";
+            lblChime.BackColor = Theme.Card;
+            SetupDragEvents(lblChime);
+            cardPanel.Controls.Add(lblChime);
+
+            this.Controls.Add(cardPanel);
+        }
+
+        private void SetupContextMenu()
+        {
+            ContextMenuStrip menu = new ContextMenuStrip();
+            menu.Items.Add("還原主控台", null, (s, e) => { if (restoreAction != null) restoreAction(); });
+            menu.Items.Add("設定", null, (s, e) => { if (openSettingsAction != null) openSettingsAction(); });
+            menu.Items.Add("黑屏切換", null, (s, e) => { if (toggleBlackoutAction != null) toggleBlackoutAction(); });
+            menu.Items.Add("專注模式開關", null, (s, e) => { if (toggleFocusAction != null) toggleFocusAction(); });
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("結束", null, (s, e) => { if (exitAppAction != null) exitAppAction(); });
+
+            this.ContextMenuStrip = menu;
+        }
+
+        private void SetupDragEvents(Control c)
+        {
+            c.MouseDown += OnControlMouseDown;
+            c.MouseMove += OnControlMouseMove;
+            c.MouseUp += OnControlMouseUp;
+            c.DoubleClick += OnControlDoubleClick;
+        }
+
+        private void OnControlMouseDown(object sender, MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                isDragging = true;
+                hasMoved = false;
+                dragStartPoint = e.Location;
+            }
+        }
+
+        private void OnControlMouseMove(object sender, MouseEventArgs e)
+        {
+            if (isDragging)
+            {
+                Control c = sender as Control;
+                Point clientPoint = e.Location;
+                Point screenPoint = c != null ? c.PointToScreen(clientPoint) : this.PointToScreen(clientPoint);
+
+                int deltaX = screenPoint.X - (this.Location.X + dragStartPoint.X);
+                int deltaY = screenPoint.Y - (this.Location.Y + dragStartPoint.Y);
+
+                if (Math.Abs(deltaX) > 2 || Math.Abs(deltaY) > 2)
+                {
+                    hasMoved = true;
+                }
+
+                this.Location = new Point(screenPoint.X - dragStartPoint.X, screenPoint.Y - dragStartPoint.Y);
+            }
+        }
+
+        private void OnControlMouseUp(object sender, MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left && isDragging)
+            {
+                isDragging = false;
+                if (hasMoved)
+                {
+                    settings.MiniX = this.Location.X;
+                    settings.MiniY = this.Location.Y;
+                    try
+                    {
+                        settings.Save();
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+        }
+
+        private void OnControlDoubleClick(object sender, EventArgs e)
+        {
+            if (restoreAction != null)
+            {
+                restoreAction();
+            }
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            using (GraphicsPath path = GetRoundedRectanglePath(new Rectangle(0, 0, this.Width, this.Height), 16))
+            {
+                this.Region = new Region(path);
+            }
+        }
+
+        private GraphicsPath GetRoundedRectanglePath(Rectangle rect, int radius)
+        {
+            GraphicsPath path = new GraphicsPath();
+            int diameter = radius * 2;
+            path.StartFigure();
+            path.AddArc(rect.X, rect.Y, diameter, diameter, 180, 90);
+            path.AddArc(rect.Right - diameter, rect.Y, diameter, diameter, 270, 90);
+            path.AddArc(rect.Right - diameter, rect.Bottom - diameter, diameter, diameter, 0, 90);
+            path.AddArc(rect.X, rect.Bottom - diameter, diameter, diameter, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            try
+            {
+                NativeMethods.SendToBottom(this);
+            }
+            catch
+            {
+            }
+        }
+
+        public void UpdateInfo(string clock, double cpu, double ram, string focusText, string chimeText)
+        {
+            if (lblClock != null) lblClock.Text = clock;
+
+            if (lblCpu != null)
+            {
+                lblCpu.Text = "CPU: " + cpu.ToString("0.0") + "%";
+                if (cpu > 80.0)
+                {
+                    lblCpu.ForeColor = Theme.Danger;
+                    lblCpu.Font = Theme.F(9f, true);
+                }
+                else
+                {
+                    lblCpu.ForeColor = Theme.TextSub;
+                    lblCpu.Font = Theme.F(9f, false);
+                }
+            }
+
+            if (lblRam != null)
+            {
+                lblRam.Text = "RAM: " + ram.ToString("0.0") + "%";
+                if (ram > 80.0)
+                {
+                    lblRam.ForeColor = Theme.Danger;
+                    lblRam.Font = Theme.F(9f, true);
+                }
+                else
+                {
+                    lblRam.ForeColor = Theme.TextSub;
+                    lblRam.Font = Theme.F(9f, false);
+                }
+            }
+
+            if (lblFocus != null) lblFocus.Text = focusText;
+            if (lblChime != null) lblChime.Text = chimeText;
+        }
+    }
 
 public class MainForm : Form
 {
@@ -531,7 +942,28 @@ public class MainForm : Form
     private long prevNetSent = -1;
     private DateTime prevNetTime = DateTime.MinValue;
 
+    private Panel pageHome;
+    private Panel pageAudio;
+    private Panel pageFocus;
+    private Panel pageSettings;
+    private Button[] tabButtons;
+    private Label lblDate;
+    private Label lblCpuBig;
+    private Label lblRamBig;
+    private Label lblFocusBig;
+    private Label lblFocusDetail;
+    private Panel barCpuBg;
+    private Panel barCpuFill;
+    private Panel barRamBg;
+    private Panel barRamFill;
+    private int currentPage;
+    private Button btnFocusPage;
+
     private bool suppressBottomOnce = false;
+    private MiniBlockForm miniBlock;
+    private bool exiting = false;
+    private double lastCpu = 0;
+    private double lastRam = 0;
 
     private bool focusActive = false;
     private DateTime focusStart = DateTime.MinValue;
@@ -580,110 +1012,444 @@ public class MainForm : Form
 
     private void InitializeComponentLayout()
     {
-        this.Text = "DeskConsole 主控台";
-        this.StartPosition = FormStartPosition.CenterScreen;
-        this.Width = 580;
-        this.Height = 700;
+        this.SuspendLayout();
+        this.ClientSize = new System.Drawing.Size(440, 740);
         this.FormBorderStyle = FormBorderStyle.FixedSingle;
         this.MaximizeBox = false;
-        this.BackColor = Color.FromArgb(30, 30, 34);
-        this.ForeColor = Color.FromArgb(220, 220, 220);
-        this.Font = new Font("Microsoft JhengHei", 10F, FontStyle.Regular, GraphicsUnit.Point, 136);
+        this.MinimizeBox = true;
+        this.Text = "DeskConsole 主控台";
+        this.Icon = AppIcon.Get();
+        this.BackColor = Theme.Bg;
+        this.Font = Theme.F(10, false);
 
         lblClock = new Label();
-        lblClock.Font = new Font("Microsoft JhengHei", 20F, FontStyle.Bold, GraphicsUnit.Point, 136);
-        lblClock.ForeColor = Color.White;
-        lblClock.SetBounds(20, 15, 520, 45);
+        lblSysInfo = new Label();
+        lblCpu = new Label();
+        lblRam = new Label();
+        lblFocusStatus = new Label();
+        lblChimeStatus = new Label();
+        lblHint = new Label();
+        btnBlackout = new Button();
+        btnDock = new Button();
+        btnFocus = new Button();
+        btnSettings = new Button();
+        btnRefreshAudio = new Button();
+        audioPanel = new AudioMixerPanel();
+
+        Label lblAppTitle = new Label();
+        lblAppTitle.Text = "DeskConsole";
+        lblAppTitle.Font = Theme.F(11, true);
+        lblAppTitle.ForeColor = Theme.Accent;
+        lblAppTitle.Location = new System.Drawing.Point(16, 12);
+        lblAppTitle.Size = new System.Drawing.Size(160, 24);
+        lblAppTitle.BackColor = Theme.Bg;
+        lblAppTitle.AutoSize = false;
+        this.Controls.Add(lblAppTitle);
+
+        lblClock.Font = Theme.F(22, true);
+        lblClock.BackColor = Theme.Bg;
+        lblClock.ForeColor = Theme.TextMain;
+        lblClock.Location = new System.Drawing.Point(16, 32);
+        lblClock.Size = new System.Drawing.Size(300, 44);
+        lblClock.Text = "--:--:--";
+        lblClock.AutoSize = false;
         this.Controls.Add(lblClock);
 
-        lblCpu = new Label();
-        lblCpu.SetBounds(20, 65, 250, 25);
-        lblCpu.ForeColor = Color.FromArgb(200, 200, 200);
-        this.Controls.Add(lblCpu);
+        lblDate = new Label();
+        lblDate.Font = Theme.F(9, false);
+        lblDate.BackColor = Theme.Bg;
+        lblDate.ForeColor = Theme.TextSub;
+        lblDate.Location = new System.Drawing.Point(18, 76);
+        lblDate.Size = new System.Drawing.Size(250, 20);
+        lblDate.AutoSize = false;
+        this.Controls.Add(lblDate);
 
-        lblRam = new Label();
-        lblRam.SetBounds(280, 65, 260, 25);
-        lblRam.ForeColor = Color.FromArgb(200, 200, 200);
-        this.Controls.Add(lblRam);
-
-        lblSysInfo = new Label();
-        lblSysInfo.SetBounds(20, 92, 520, 55);
-        lblSysInfo.ForeColor = Color.FromArgb(200, 200, 200);
-        this.Controls.Add(lblSysInfo);
-
-        lblFocusStatus = new Label();
-        lblFocusStatus.Font = new Font("Microsoft JhengHei", 12F, FontStyle.Bold, GraphicsUnit.Point, 136);
-        lblFocusStatus.SetBounds(20, 155, 520, 30);
-        lblFocusStatus.ForeColor = Color.Gray;
-        this.Controls.Add(lblFocusStatus);
-
-        lblChimeStatus = new Label();
-        lblChimeStatus.SetBounds(20, 190, 520, 25);
-        lblChimeStatus.ForeColor = Color.FromArgb(180, 180, 180);
-        this.Controls.Add(lblChimeStatus);
-
-        audioPanel = new AudioMixerPanel();
-        audioPanel.SetBounds(20, 220, 520, 330);
-        this.Controls.Add(audioPanel);
-
-        int btnY = 560;
-        int btnW = 95;
-        int btnH = 30;
-        int spacing = 10;
-        int startX = 20;
-
-        btnBlackout = new Button();
-        btnBlackout.Text = "黑屏";
-        btnBlackout.SetBounds(startX, btnY, btnW, btnH);
-        btnBlackout.BackColor = Color.FromArgb(50, 50, 55);
-        btnBlackout.ForeColor = Color.White;
-        btnBlackout.FlatStyle = FlatStyle.Flat;
-        btnBlackout.Click += new EventHandler(OnBtnBlackout);
-        this.Controls.Add(btnBlackout);
-
-        btnDock = new Button();
-        btnDock.Text = "Dock 開關";
-        btnDock.SetBounds(startX + btnW + spacing, btnY, btnW, btnH);
-        btnDock.BackColor = Color.FromArgb(50, 50, 55);
-        btnDock.ForeColor = Color.White;
-        btnDock.FlatStyle = FlatStyle.Flat;
-        btnDock.Click += new EventHandler(OnBtnDock);
-        this.Controls.Add(btnDock);
-
-        btnFocus = new Button();
-        btnFocus.Text = "開始專注";
-        btnFocus.SetBounds(startX + (btnW + spacing) * 2, btnY, btnW, btnH);
-        btnFocus.BackColor = Color.FromArgb(50, 50, 55);
-        btnFocus.ForeColor = Color.White;
-        btnFocus.FlatStyle = FlatStyle.Flat;
-        btnFocus.Click += new EventHandler(OnBtnFocus);
-        this.Controls.Add(btnFocus);
-
-        btnSettings = new Button();
-        btnSettings.Text = "設定";
-        btnSettings.SetBounds(startX + (btnW + spacing) * 3, btnY, btnW, btnH);
-        btnSettings.BackColor = Color.FromArgb(50, 50, 55);
-        btnSettings.ForeColor = Color.White;
+        btnSettings.Text = "⚙ 設定";
+        btnSettings.Font = Theme.F(9, true);
+        btnSettings.BackColor = Theme.Card;
+        btnSettings.ForeColor = Theme.TextMain;
         btnSettings.FlatStyle = FlatStyle.Flat;
-        btnSettings.Click += new EventHandler(OnBtnSettings);
+        btnSettings.FlatAppearance.BorderColor = Theme.CardBorder;
+        btnSettings.Location = new System.Drawing.Point(344, 24);
+        btnSettings.Size = new System.Drawing.Size(80, 32);
+        btnSettings.Click += OnBtnSettings;
         this.Controls.Add(btnSettings);
 
-        btnRefreshAudio = new Button();
-        btnRefreshAudio.Text = "重新整理";
-        btnRefreshAudio.SetBounds(startX + (btnW + spacing) * 4, btnY, btnW, btnH);
-        btnRefreshAudio.BackColor = Color.FromArgb(50, 50, 55);
-        btnRefreshAudio.ForeColor = Color.White;
-        btnRefreshAudio.FlatStyle = FlatStyle.Flat;
-        btnRefreshAudio.Click += new EventHandler(OnBtnRefreshAudio);
-        this.Controls.Add(btnRefreshAudio);
+        Panel pnlTab = new Panel();
+        pnlTab.Location = new System.Drawing.Point(0, 676);
+        pnlTab.Size = new System.Drawing.Size(440, 64);
+        pnlTab.BackColor = Theme.Card;
+        this.Controls.Add(pnlTab);
 
-        lblHint = new Label();
-        lblHint.SetBounds(20, 600, 520, 45);
-        lblHint.ForeColor = Color.Gray;
-        this.Controls.Add(lblHint);
+        tabButtons = new Button[4];
+        string[] tabNames = new string[] { "主控台", "音控台", "專注", "設定" };
+        int tabW = 440 / 4;
+        for (int i = 0; i < 4; i++)
+        {
+            Button b = new Button();
+            b.Text = tabNames[i];
+            b.Font = Theme.F(12, true);
+            b.FlatStyle = FlatStyle.Flat;
+            b.FlatAppearance.BorderSize = 0;
+            b.Location = new System.Drawing.Point(i * tabW, 0);
+            b.Size = new System.Drawing.Size(tabW, 64);
+            int idx = i;
+            b.Click += (s, e) => ShowPage(idx);
+            pnlTab.Controls.Add(b);
+            tabButtons[i] = b;
+        }
+
+        pageHome = CreatePagePanel();
+        pageAudio = CreatePagePanel();
+        pageFocus = CreatePagePanel();
+        pageSettings = CreatePagePanel();
+
+        BuildHomePage();
+        BuildAudioPage();
+        BuildFocusPage();
+        BuildSettingsPage();
 
         SetupTray();
+        ShowPage(0);
+        this.ResumeLayout(true);
+        lblAppTitle.BringToFront();
+        lblClock.BringToFront();
+        lblDate.BringToFront();
+        btnSettings.BringToFront();
     }
+
+    private Panel CreatePagePanel()
+    {
+        Panel p = new Panel();
+        p.Location = new System.Drawing.Point(16, 106);
+        p.Size = new System.Drawing.Size(408, 560);
+        p.BackColor = Color.Transparent;
+        p.Visible = false;
+        this.Controls.Add(p);
+        return p;
+    }
+
+    private void BuildHomePage()
+    {
+        CardPanel cardCpu = new CardPanel();
+        cardCpu.Location = new System.Drawing.Point(0, 0);
+        cardCpu.Size = new System.Drawing.Size(198, 100);
+        pageHome.Controls.Add(cardCpu);
+
+        Label lblCpuTitle = new Label();
+        lblCpuTitle.Text = "CPU 使用率";
+        lblCpuTitle.Font = Theme.F(9, false);
+        lblCpuTitle.ForeColor = Theme.TextSub;
+        lblCpuTitle.Location = new System.Drawing.Point(12, 10);
+        lblCpuTitle.Size = new System.Drawing.Size(170, 18);
+        lblCpuTitle.AutoSize = false;
+        cardCpu.Controls.Add(lblCpuTitle);
+
+        lblCpu.Location = new System.Drawing.Point(12, 30);
+        lblCpu.Size = new System.Drawing.Size(174, 38);
+        lblCpu.Font = Theme.F(18, true);
+        lblCpu.ForeColor = Theme.TextMain;
+        lblCpu.Text = "CPU: 0%";
+        lblCpu.AutoSize = false;
+        cardCpu.Controls.Add(lblCpu);
+
+        barCpuBg = new Panel();
+        barCpuBg.Location = new System.Drawing.Point(14, 74);
+        barCpuBg.Size = new System.Drawing.Size(170, 8);
+        barCpuBg.BackColor = Theme.CardBorder;
+        barCpuBg.Controls.Add(barCpuFill = new Panel { Location = Point.Empty, Size = new Size(0, 8), BackColor = Theme.Accent });
+        cardCpu.Controls.Add(barCpuBg);
+
+        CardPanel cardRam = new CardPanel();
+        cardRam.Location = new System.Drawing.Point(210, 0);
+        cardRam.Size = new System.Drawing.Size(198, 100);
+        pageHome.Controls.Add(cardRam);
+
+        Label lblRamTitle = new Label();
+        lblRamTitle.Text = "RAM 記憶體";
+        lblRamTitle.Font = Theme.F(9, false);
+        lblRamTitle.ForeColor = Theme.TextSub;
+        lblRamTitle.Location = new System.Drawing.Point(12, 10);
+        lblRamTitle.Size = new System.Drawing.Size(170, 18);
+        lblRamTitle.AutoSize = false;
+        cardRam.Controls.Add(lblRamTitle);
+
+        lblRam.Location = new System.Drawing.Point(12, 30);
+        lblRam.Size = new System.Drawing.Size(174, 38);
+        lblRam.Font = Theme.F(15, true);
+        lblRam.ForeColor = Theme.TextMain;
+        lblRam.Text = "RAM: 0% (0/0 GB)";
+        lblRam.AutoSize = false;
+        cardRam.Controls.Add(lblRam);
+
+        barRamBg = new Panel();
+        barRamBg.Location = new System.Drawing.Point(14, 74);
+        barRamBg.Size = new System.Drawing.Size(170, 8);
+        barRamBg.BackColor = Theme.CardBorder;
+        barRamBg.Controls.Add(barRamFill = new Panel { Location = Point.Empty, Size = new Size(0, 8), BackColor = Theme.Accent2 });
+        cardRam.Controls.Add(barRamBg);
+
+        CardPanel cardSys = new CardPanel();
+        cardSys.Location = new System.Drawing.Point(0, 112);
+        cardSys.Size = new System.Drawing.Size(408, 64);
+        pageHome.Controls.Add(cardSys);
+
+        lblSysInfo.Location = new System.Drawing.Point(12, 12);
+        lblSysInfo.Size = new System.Drawing.Size(384, 40);
+        lblSysInfo.Font = Theme.F(9, false);
+        lblSysInfo.ForeColor = Theme.TextSub;
+        lblSysInfo.Text = "系統資訊載入中...\n...";
+        lblSysInfo.AutoSize = false;
+        cardSys.Controls.Add(lblSysInfo);
+
+        CardPanel cardStatus = new CardPanel();
+        cardStatus.Location = new System.Drawing.Point(0, 188);
+        cardStatus.Size = new System.Drawing.Size(408, 80);
+        pageHome.Controls.Add(cardStatus);
+
+        lblFocusStatus.Location = new System.Drawing.Point(12, 12);
+        lblFocusStatus.Size = new System.Drawing.Size(384, 24);
+        lblFocusStatus.Font = Theme.F(10, true);
+        lblFocusStatus.ForeColor = Theme.TextMain;
+        lblFocusStatus.Text = "專注狀態：正常";
+        lblFocusStatus.AutoSize = false;
+        cardStatus.Controls.Add(lblFocusStatus);
+
+        lblChimeStatus.Location = new System.Drawing.Point(12, 44);
+        lblChimeStatus.Size = new System.Drawing.Size(384, 24);
+        lblChimeStatus.Font = Theme.F(10, false);
+        lblChimeStatus.ForeColor = Theme.TextSub;
+        lblChimeStatus.Text = "報時狀態：啟用";
+        lblChimeStatus.AutoSize = false;
+        cardStatus.Controls.Add(lblChimeStatus);
+
+        int btnY = 280;
+        int btnW = 196;
+        int btnH = 52;
+
+        StyleQuickButton(btnBlackout, "黑屏切換", 0, btnY, btnW, btnH, OnBtnBlackout);
+        StyleQuickButton(btnDock, "Dock 開關", 212, btnY, btnW, btnH, OnBtnDock);
+        StyleQuickButton(btnFocus, "開始專注", 0, btnY + 60, btnW, btnH, OnBtnFocus);
+        
+        Button btnSetQuick = new Button();
+        StyleQuickButton(btnSetQuick, "開啟設定", 212, btnY + 60, btnW, btnH, OnBtnSettings);
+    }
+
+    private void StyleQuickButton(Button btn, string text, int x, int y, int w, int h, EventHandler handler)
+    {
+        btn.Text = text;
+        btn.Font = Theme.F(11, true);
+        btn.BackColor = Theme.Card;
+        btn.ForeColor = Theme.TextMain;
+        btn.FlatStyle = FlatStyle.Flat;
+        btn.FlatAppearance.BorderColor = Theme.CardBorder;
+        btn.Location = new System.Drawing.Point(x, y);
+        btn.Size = new System.Drawing.Size(w, h);
+        if (handler != null) btn.Click += handler;
+        pageHome.Controls.Add(btn);
+    }
+
+    private void BuildAudioPage()
+    {
+        Label lblAudioTitle = new Label();
+        lblAudioTitle.Text = "音控台";
+        lblAudioTitle.Font = Theme.F(14, true);
+        lblAudioTitle.ForeColor = Theme.TextMain;
+        lblAudioTitle.Location = new System.Drawing.Point(0, 0);
+        lblAudioTitle.Size = new System.Drawing.Size(200, 30);
+        lblAudioTitle.AutoSize = false;
+        pageAudio.Controls.Add(lblAudioTitle);
+
+        btnRefreshAudio.Text = "重新整理";
+        btnRefreshAudio.Font = Theme.F(9, false);
+        btnRefreshAudio.BackColor = Theme.Card;
+        btnRefreshAudio.ForeColor = Theme.TextMain;
+        btnRefreshAudio.FlatStyle = FlatStyle.Flat;
+        btnRefreshAudio.FlatAppearance.BorderColor = Theme.CardBorder;
+        btnRefreshAudio.Location = new System.Drawing.Point(308, 0);
+        btnRefreshAudio.Size = new System.Drawing.Size(100, 30);
+        btnRefreshAudio.Click += OnBtnRefreshAudio;
+        pageAudio.Controls.Add(btnRefreshAudio);
+
+        audioPanel.Location = new System.Drawing.Point(0, 40);
+        audioPanel.Size = new System.Drawing.Size(408, 520);
+        pageAudio.Controls.Add(audioPanel);
+    }
+
+    private void BuildFocusPage()
+    {
+        CardPanel cardFocusMain = new CardPanel();
+        cardFocusMain.Location = new System.Drawing.Point(0, 0);
+        cardFocusMain.Size = new System.Drawing.Size(408, 260);
+        pageFocus.Controls.Add(cardFocusMain);
+
+        lblFocusBig = new Label();
+        lblFocusBig.Text = "專注模式";
+        lblFocusBig.Font = Theme.F(20, true);
+        lblFocusBig.ForeColor = Theme.TextMain;
+        lblFocusBig.Location = new System.Drawing.Point(16, 16);
+        lblFocusBig.Size = new System.Drawing.Size(376, 36);
+        lblFocusBig.AutoSize = false;
+        cardFocusMain.Controls.Add(lblFocusBig);
+
+        lblFocusDetail = new Label();
+        lblFocusDetail.Text = "目前狀態：未開始專注\n點擊下方按鈕開始專注計時";
+        lblFocusDetail.Font = Theme.F(11, false);
+        lblFocusDetail.ForeColor = Theme.TextSub;
+        lblFocusDetail.Location = new System.Drawing.Point(16, 60);
+        lblFocusDetail.Size = new System.Drawing.Size(376, 60);
+        lblFocusDetail.AutoSize = false;
+        cardFocusMain.Controls.Add(lblFocusDetail);
+
+        btnFocusPage = new Button();
+        btnFocusPage.Text = "開始專注";
+        btnFocusPage.Font = Theme.F(12, true);
+        btnFocusPage.BackColor = Theme.Accent;
+        btnFocusPage.ForeColor = Color.White;
+        btnFocusPage.FlatStyle = FlatStyle.Flat;
+        btnFocusPage.FlatAppearance.BorderSize = 0;
+        btnFocusPage.Location = new System.Drawing.Point(16, 130);
+        btnFocusPage.Size = new System.Drawing.Size(376, 48);
+        btnFocusPage.Click += OnBtnFocus;
+        cardFocusMain.Controls.Add(btnFocusPage);
+
+        Button btnFocusSet = new Button();
+        btnFocusSet.Text = "開啟專注設定";
+        btnFocusSet.Font = Theme.F(10, false);
+        btnFocusSet.BackColor = Theme.Card;
+        btnFocusSet.ForeColor = Theme.TextMain;
+        btnFocusSet.FlatStyle = FlatStyle.Flat;
+        btnFocusSet.FlatAppearance.BorderColor = Theme.CardBorder;
+        btnFocusSet.Location = new System.Drawing.Point(16, 190);
+        btnFocusSet.Size = new System.Drawing.Size(376, 44);
+        btnFocusSet.Click += OnBtnSettings;
+        cardFocusMain.Controls.Add(btnFocusSet);
+
+        CardPanel cardInfo = new CardPanel();
+        cardInfo.Location = new System.Drawing.Point(0, 272);
+        cardInfo.Size = new System.Drawing.Size(408, 160);
+        pageFocus.Controls.Add(cardInfo);
+
+        Label lblInfoTitle = new Label();
+        lblInfoTitle.Text = "專注模式說明";
+        lblInfoTitle.Font = Theme.F(11, true);
+        lblInfoTitle.ForeColor = Theme.TextMain;
+        lblInfoTitle.Location = new System.Drawing.Point(16, 16);
+        lblInfoTitle.Size = new System.Drawing.Size(376, 24);
+        lblInfoTitle.AutoSize = false;
+        cardInfo.Controls.Add(lblInfoTitle);
+
+        Label lblInfoDesc = new Label();
+        lblInfoDesc.Text = "• 黑屏其他螢幕、靜音白名單以外程式\n• 暫停報時、隱藏 Dock、自動啟動程式\n• 可設定計時，時間到提醒並自動結束\n細項在設定視窗的專注分頁逐項開關";
+        lblInfoDesc.Font = Theme.F(10, false);
+        lblInfoDesc.ForeColor = Theme.TextSub;
+        lblInfoDesc.Location = new System.Drawing.Point(16, 48);
+        lblInfoDesc.Size = new System.Drawing.Size(376, 90);
+        lblInfoDesc.AutoSize = false;
+        cardInfo.Controls.Add(lblInfoDesc);
+    }
+
+    private void BuildSettingsPage()
+    {
+        CardPanel cardSetMain = new CardPanel();
+        cardSetMain.Location = new System.Drawing.Point(0, 0);
+        cardSetMain.Size = new System.Drawing.Size(408, 300);
+        pageSettings.Controls.Add(cardSetMain);
+
+        Label lblSetTitle = new Label();
+        lblSetTitle.Text = "系統與功能設定";
+        lblSetTitle.Font = Theme.F(16, true);
+        lblSetTitle.ForeColor = Theme.TextMain;
+        lblSetTitle.Location = new System.Drawing.Point(16, 16);
+        lblSetTitle.Size = new System.Drawing.Size(376, 30);
+        lblSetTitle.AutoSize = false;
+        cardSetMain.Controls.Add(lblSetTitle);
+
+        Label lblSetDesc = new Label();
+        lblSetDesc.Text = "Dock 靠邊懸浮、整點報時、全域快捷鍵與各項進階功能均可在完整設定視窗中進行調整。";
+        lblSetDesc.Font = Theme.F(10, false);
+        lblSetDesc.ForeColor = Theme.TextSub;
+        lblSetDesc.Location = new System.Drawing.Point(16, 56);
+        lblSetDesc.Size = new System.Drawing.Size(376, 50);
+        lblSetDesc.AutoSize = false;
+        cardSetMain.Controls.Add(lblSetDesc);
+
+        Button btnFullSet = new Button();
+        btnFullSet.Text = "開啟完整設定視窗";
+        btnFullSet.Font = Theme.F(12, true);
+        btnFullSet.BackColor = Theme.Accent;
+        btnFullSet.ForeColor = Color.White;
+        btnFullSet.FlatStyle = FlatStyle.Flat;
+        btnFullSet.FlatAppearance.BorderSize = 0;
+        btnFullSet.Location = new System.Drawing.Point(16, 120);
+        btnFullSet.Size = new System.Drawing.Size(376, 48);
+        btnFullSet.Click += OnBtnSettings;
+        cardSetMain.Controls.Add(btnFullSet);
+
+        CardPanel cardHotkey = new CardPanel();
+        cardHotkey.Location = new System.Drawing.Point(0, 312);
+        cardHotkey.Size = new System.Drawing.Size(408, 180);
+        pageSettings.Controls.Add(cardHotkey);
+
+        Label lblHkTitle = new Label();
+        lblHkTitle.Text = "快捷鍵提示";
+        lblHkTitle.Font = Theme.F(11, true);
+        lblHkTitle.ForeColor = Theme.TextMain;
+        lblHkTitle.Location = new System.Drawing.Point(16, 16);
+        lblHkTitle.Size = new System.Drawing.Size(376, 24);
+        lblHkTitle.AutoSize = false;
+        cardHotkey.Controls.Add(lblHkTitle);
+
+        lblHint.Location = new System.Drawing.Point(16, 48);
+        lblHint.Size = new System.Drawing.Size(376, 110);
+        lblHint.Font = Theme.F(9, false);
+        lblHint.ForeColor = Theme.TextSub;
+        lblHint.Text = "快捷鍵清單載入中...";
+        lblHint.AutoSize = false;
+        cardHotkey.Controls.Add(lblHint);
+    }
+
+    private void ShowPage(int index)
+    {
+        currentPage = index;
+        pageHome.Visible = (index == 0);
+        pageAudio.Visible = (index == 1);
+        pageFocus.Visible = (index == 2);
+        pageSettings.Visible = (index == 3);
+
+        for (int i = 0; i < tabButtons.Length; i++)
+        {
+            if (i == index)
+            {
+                tabButtons[i].ForeColor = Theme.Accent;
+                tabButtons[i].BackColor = Theme.Bg;
+            }
+            else
+            {
+                tabButtons[i].ForeColor = Theme.TextSub;
+                tabButtons[i].BackColor = Theme.Card;
+            }
+        }
+
+        if (index == 1 && audioPanel != null)
+        {
+            audioPanel.RefreshMixer();
+        }
+    }
+
+    public void SyncFocusPage()
+    {
+        if (lblFocusDetail != null)
+        {
+            lblFocusDetail.Text = lblFocusStatus.Text;
+            lblFocusDetail.ForeColor = lblFocusStatus.ForeColor;
+        }
+        if (btnFocusPage != null && btnFocus != null)
+        {
+            btnFocusPage.Text = btnFocus.Text;
+        }
+    }
+
 
     private void SetupTray()
     {
@@ -704,7 +1470,7 @@ public class MainForm : Form
         trayIcon = new NotifyIcon();
         try
         {
-            trayIcon.Icon = SystemIcons.Application;
+            trayIcon.Icon = AppIcon.Get();
         }
         catch
         {
@@ -783,21 +1549,92 @@ public class MainForm : Form
         base.WndProc(ref m);
     }
 
+    public void DebugNavigate(string arg)
+    {
+        try
+        {
+            if (arg.StartsWith("--page="))
+            {
+                int n = 0;
+                int.TryParse(arg.Substring(7), out n);
+                ShowPage(n);
+            }
+            else if (arg == "--mini")
+            {
+                Timer t = new Timer();
+                t.Interval = 600;
+                t.Tick += delegate { t.Stop(); CollapseToMini(); };
+                t.Start();
+            }
+            else if (arg == "--settings") OpenSettings();
+        }
+        catch { }
+    }
+
     private void ToggleConsole()
     {
-        if (this.Visible)
+        if (this.Visible && this.WindowState != FormWindowState.Minimized)
         {
-            this.Hide();
-            this.ShowInTaskbar = false;
+            CollapseToMini();
         }
         else
         {
-            suppressBottomOnce = true;
-            this.Show();
-            this.ShowInTaskbar = true;
-            this.WindowState = FormWindowState.Normal;
-            this.Activate();
+            RestoreConsole();
         }
+    }
+
+    private void CollapseToMini()
+    {
+        try
+        {
+            if (miniBlock == null || miniBlock.IsDisposed)
+            {
+                miniBlock = new MiniBlockForm(settings,
+                    delegate { RestoreConsole(); },
+                    delegate { OpenSettings(); },
+                    delegate { Blackout.Toggle(settings); },
+                    delegate { ToggleFocus(); },
+                    delegate { ExitApp(); });
+            }
+            miniBlock.Opacity = settings.Opacity;
+            miniBlock.Show();
+            UpdateMiniBlock();
+        }
+        catch { }
+        this.ShowInTaskbar = false;
+        this.Hide();
+    }
+
+    private void RestoreConsole()
+    {
+        try { if (miniBlock != null && !miniBlock.IsDisposed) miniBlock.Hide(); } catch { }
+        suppressBottomOnce = true;
+        this.Show();
+        this.ShowInTaskbar = true;
+        this.WindowState = FormWindowState.Normal;
+        this.Activate();
+    }
+
+    private void ExitApp()
+    {
+        exiting = true;
+        try { trayIcon.Visible = false; } catch { }
+        try { if (miniBlock != null) miniBlock.Close(); } catch { }
+        try { if (dockForm != null) dockForm.Close(); } catch { }
+        Application.Exit();
+    }
+
+    private void UpdateMiniBlock()
+    {
+        try
+        {
+            if (miniBlock == null || miniBlock.IsDisposed || !miniBlock.Visible) return;
+            miniBlock.UpdateInfo(DateTime.Now.ToString("HH:mm"),
+                lastCpu, lastRam,
+                lblFocusStatus != null ? lblFocusStatus.Text : "",
+                lblChimeStatus != null ? lblChimeStatus.Text : "");
+        }
+        catch { }
     }
 
     private void ToggleDock()
@@ -869,7 +1706,8 @@ public class MainForm : Form
     private void OnTimerTick(object sender, EventArgs e)
     {
         DateTime now = DateTime.Now;
-        lblClock.Text = now.ToString("HH:mm:ss  yyyy/MM/dd");
+        lblClock.Text = now.ToString("HH:mm:ss");
+        if (lblDate != null) lblDate.Text = now.ToString("yyyy/MM/dd dddd");
 
         double cpu = 0.0;
         NativeMethods.TryGetCpuPercent(ref prevIdle, ref prevKernel, ref prevUser, out cpu);
@@ -928,29 +1766,30 @@ public class MainForm : Form
         string uptime = NativeMethods.FormatUptime();
 
         string cpuText = string.Format("CPU: {0:F1}%", cpu);
-        string ramText = string.Format("RAM: {0:F1}% ({1:F1}/{2:F1} GB)", ramPct, ramUsed, ramTotal);
+        string ramText = string.Format("RAM: {0:F1}% ({1:F1}/{2:F1}G)", ramPct, ramUsed, ramTotal);
 
+        lastCpu = cpu; lastRam = ramPct;
         lblCpu.Text = cpuText;
         lblRam.Text = ramText;
         if (cpu > 80.0)
         {
-            lblCpu.ForeColor = Color.Red;
-            lblCpu.Font = new Font("Microsoft JhengHei", 10F, FontStyle.Bold, GraphicsUnit.Point, 136);
+            lblCpu.ForeColor = Theme.Danger;
+            lblCpu.Font = new Font("Microsoft JhengHei", 16F, FontStyle.Bold, GraphicsUnit.Point, 136);
         }
         else
         {
             lblCpu.ForeColor = Color.FromArgb(200, 200, 200);
-            lblCpu.Font = new Font("Microsoft JhengHei", 10F, FontStyle.Regular, GraphicsUnit.Point, 136);
+            lblCpu.Font = new Font("Microsoft JhengHei", 16F, FontStyle.Regular, GraphicsUnit.Point, 136);
         }
         if (ramPct > 80.0)
         {
-            lblRam.ForeColor = Color.Red;
-            lblRam.Font = new Font("Microsoft JhengHei", 10F, FontStyle.Bold, GraphicsUnit.Point, 136);
+            lblRam.ForeColor = Theme.Danger;
+            lblRam.Font = new Font("Microsoft JhengHei", 13F, FontStyle.Bold, GraphicsUnit.Point, 136);
         }
         else
         {
             lblRam.ForeColor = Color.FromArgb(200, 200, 200);
-            lblRam.Font = new Font("Microsoft JhengHei", 10F, FontStyle.Regular, GraphicsUnit.Point, 136);
+            lblRam.Font = new Font("Microsoft JhengHei", 13F, FontStyle.Regular, GraphicsUnit.Point, 136);
         }
         lblSysInfo.Text = string.Format("網路: {0}\n硬碟可用: {1:F1}/{2:F1} GB    系統運行時間: {3}",
             netStr, driveFree, driveTotal, uptime);
@@ -991,6 +1830,24 @@ public class MainForm : Form
             lblFocusStatus.ForeColor = Color.Gray;
         }
 
+        try
+        {
+            if (barCpuFill != null && barCpuBg != null)
+            {
+                int w = (int)(barCpuBg.Width * Math.Min(100.0, Math.Max(0.0, cpu)) / 100.0);
+                barCpuFill.Width = w;
+                barCpuFill.BackColor = cpu > 80.0 ? Theme.Danger : Theme.Accent;
+            }
+            if (barRamFill != null && barRamBg != null)
+            {
+                int w2 = (int)(barRamBg.Width * Math.Min(100.0, Math.Max(0.0, ramPct)) / 100.0);
+                barRamFill.Width = w2;
+                barRamFill.BackColor = ramPct > 80.0 ? Theme.Danger : Theme.Accent;
+            }
+        }
+        catch { }
+        try { SyncFocusPage(); } catch { }
+        UpdateMiniBlock();
         try
         {
             lblChimeStatus.Text = chimeEngine.StatusText();
@@ -1221,11 +2078,10 @@ public class MainForm : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        if (e.CloseReason == CloseReason.UserClosing)
+        if (!exiting && e.CloseReason == CloseReason.UserClosing)
         {
             e.Cancel = true;
-            this.Hide();
-            this.ShowInTaskbar = false;
+            CollapseToMini();
             return;
         }
         base.OnFormClosing(e);
@@ -1267,9 +2123,7 @@ public class MainForm : Form
 
     private void OnTrayExit(object sender, EventArgs e)
     {
-        try { trayIcon.Visible = false; } catch { }
-        try { if (dockForm != null) dockForm.Close(); } catch { }
-        Application.Exit();
+        ExitApp();
     }
 
     private bool IsRunAtStartupEnabled()
@@ -1322,7 +2176,7 @@ public class MainForm : Form
     }
 
     [ComImport]
-    [Guid("1BE09788-6894-4089-8586-9A2A6C265AC5")]
+    [Guid("A95664D2-9614-4F35-A746-DE8DB63617E6")]
     [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     internal interface IMMDeviceEnumerator
     {
@@ -1438,33 +2292,6 @@ public class MainForm : Form
     internal interface IAudioSessionControl2 : IAudioSessionControl
     {
         [PreserveSig]
-        new int GetState(out int pRetVal);
-
-        [PreserveSig]
-        new int GetDisplayName([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
-
-        [PreserveSig]
-        new int SetDisplayName([MarshalAs(UnmanagedType.LPWStr)] string Value, ref Guid EventContext);
-
-        [PreserveSig]
-        new int GetIconPath([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
-
-        [PreserveSig]
-        new int SetIconPath([MarshalAs(UnmanagedType.LPWStr)] string Value, ref Guid EventContext);
-
-        [PreserveSig]
-        new int GetGroupingParam(out Guid pRetVal);
-
-        [PreserveSig]
-        new int SetGroupingParam(ref Guid Override, ref Guid EventContext);
-
-        [PreserveSig]
-        new int RegisterAudioSessionNotification(IntPtr NewNotification);
-
-        [PreserveSig]
-        new int UnregisterAudioSessionNotification(IntPtr NewNotification);
-
-        [PreserveSig]
         int GetSessionIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
 
         [PreserveSig]
@@ -1477,7 +2304,7 @@ public class MainForm : Form
         int IsSystemSoundsSession();
 
         [PreserveSig]
-        int SetDuckingPreference(bool optOut);
+        int SetDuckingPreference([MarshalAs(UnmanagedType.Bool)] bool optOut);
     }
 
     [ComImport]
@@ -1612,161 +2439,225 @@ public class MainForm : Form
             public bool IsSystemSounds;
         }
 
+        public static string LastStatus = string.Empty;
+
         public static List<SessionInfo> GetSessions()
         {
-            List<SessionInfo> list = new List<SessionInfo>();
+            var resultList = new List<SessionInfo>();
             IMMDeviceEnumerator enumerator = null;
-            IMMDevice endpoint = null;
-            IAudioSessionManager2 mgr = null;
+            IMMDevice device = null;
+            IAudioSessionManager2 manager = null;
             IAudioSessionEnumerator sessionEnum = null;
+            int hr = 0;
+
             try
             {
-                enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
-                if (enumerator.GetDefaultAudioEndpoint(0, 1, out endpoint) != 0 || endpoint == null)
+                var enumeratorObj = new MMDeviceEnumeratorComObject();
+                enumerator = enumeratorObj as IMMDeviceEnumerator;
+                if (enumerator == null)
                 {
-                    return list;
+                    LastStatus = "失敗階段：建立 IMMDeviceEnumerator 失敗";
+                    return resultList;
                 }
 
-                Guid iidMgr = typeof(IAudioSessionManager2).GUID;
-                object objMgr;
-                if (endpoint.Activate(ref iidMgr, 23, IntPtr.Zero, out objMgr) != 0 || objMgr == null)
+                hr = enumerator.GetDefaultAudioEndpoint(0, 1, out device);
+                if (hr != 0 || device == null)
                 {
-                    return list;
+                    LastStatus = "失敗階段：GetDefaultAudioEndpoint hr=0x" + hr.ToString("X");
+                    return resultList;
                 }
-                mgr = (IAudioSessionManager2)objMgr;
 
-                if (mgr.GetSessionEnumerator(out sessionEnum) != 0 || sessionEnum == null)
+                var iidManager = typeof(IAudioSessionManager2).GUID;
+                object activateObj = null;
+                hr = device.Activate(ref iidManager, 23, IntPtr.Zero, out activateObj);
+                if (hr != 0 || activateObj == null)
                 {
-                    return list;
+                    LastStatus = "失敗階段：Activate IAudioSessionManager2 hr=0x" + hr.ToString("X");
+                    return resultList;
+                }
+
+                manager = activateObj as IAudioSessionManager2;
+                if (manager == null)
+                {
+                    LastStatus = "失敗階段：轉型 IAudioSessionManager2 失敗";
+                    return resultList;
+                }
+
+                hr = manager.GetSessionEnumerator(out sessionEnum);
+                if (hr != 0 || sessionEnum == null)
+                {
+                    LastStatus = "失敗階段：GetSessionEnumerator hr=0x" + hr.ToString("X");
+                    return resultList;
                 }
 
                 int count = 0;
-                if (sessionEnum.GetCount(out count) != 0)
+                hr = sessionEnum.GetCount(out count);
+                if (hr != 0)
                 {
-                    return list;
+                    LastStatus = "失敗階段：GetCount hr=0x" + hr.ToString("X");
+                    return resultList;
                 }
 
+                int errorCount = 0;
                 for (int i = 0; i < count; i++)
                 {
                     IAudioSessionControl ctrl = null;
                     IAudioSessionControl2 ctrl2 = null;
-                    ISimpleAudioVolume vol = null;
+                    ISimpleAudioVolume simpleVol = null;
                     try
                     {
-                        if (sessionEnum.GetSession(i, out ctrl) != 0 || ctrl == null)
+                        hr = sessionEnum.GetSession(i, out ctrl);
+                        if (hr != 0 || ctrl == null)
                         {
+                            errorCount++;
                             continue;
                         }
 
                         ctrl2 = ctrl as IAudioSessionControl2;
-                        if (ctrl2 == null)
+                        simpleVol = ctrl as ISimpleAudioVolume;
+                        if (simpleVol == null)
                         {
                             Marshal.ReleaseComObject(ctrl);
+                            errorCount++;
                             continue;
                         }
-
-                        vol = ctrl as ISimpleAudioVolume;
-                        if (vol == null)
-                        {
-                            Marshal.ReleaseComObject(ctrl2);
-                            continue;
-                        }
-
-                        float level = 0f;
-                        if (vol.GetMasterVolume(out level) != 0)
-                        {
-                            Marshal.ReleaseComObject(ctrl2);
-                            continue;
-                        }
-
-                        bool muted = false;
-                        vol.GetMute(out muted);
 
                         uint pid = 0;
-                        ctrl2.GetProcessId(out pid);
-
-                        bool isSys = false;
-                        if (ctrl2.IsSystemSoundsSession() == 0)
+                        if (ctrl2 != null)
                         {
-                            isSys = true;
+                            ctrl2.GetProcessId(out pid);
                         }
 
-                        string name = null;
-                        if (isSys)
+                        bool isSysSounds = false;
+                        if (ctrl2 != null)
                         {
-                            name = "系統音效";
-                        }
-                        else if (pid != 0)
-                        {
-                            try
+                            if (ctrl2.IsSystemSoundsSession() == 0)
                             {
-                                Process p = Process.GetProcessById((int)pid);
-                                if (p != null)
+                                isSysSounds = true;
+                            }
+                        }
+
+                        string sessionName = string.Empty;
+                        string dispName = null;
+                        if (ctrl.GetDisplayName(out dispName) == 0 && !string.IsNullOrEmpty(dispName))
+                        {
+                            sessionName = dispName;
+                        }
+
+                        if (string.IsNullOrEmpty(sessionName))
+                        {
+                            if (isSysSounds)
+                            {
+                                sessionName = "系統音效";
+                            }
+                            else if (pid != 0)
+                            {
+                                try
                                 {
-                                    name = p.ProcessName;
+                                    var proc = Process.GetProcessById((int)pid);
+                                    if (proc != null && !string.IsNullOrEmpty(proc.MainWindowTitle))
+                                    {
+                                        sessionName = proc.MainWindowTitle;
+                                    }
+                                    else if (proc != null && !string.IsNullOrEmpty(proc.ProcessName))
+                                    {
+                                        sessionName = proc.ProcessName;
+                                    }
                                 }
-                            }
-                            catch
-                            {
-                            }
-                        }
+                                catch (Exception)
+                                {
+                                }
 
-                        if (string.IsNullOrEmpty(name))
-                        {
-                            string dispName;
-                            if (ctrl2.GetDisplayName(out dispName) == 0 && !string.IsNullOrEmpty(dispName))
-                            {
-                                name = dispName;
-                            }
-                        }
-
-                        if (string.IsNullOrEmpty(name))
-                        {
-                            if (pid != 0)
-                            {
-                                name = "PID " + pid.ToString();
+                                if (string.IsNullOrEmpty(sessionName))
+                                {
+                                    sessionName = "程序 PID " + pid;
+                                }
                             }
                             else
                             {
-                                name = "未命名行程";
+                                sessionName = "未知音訊工作階段";
                             }
                         }
 
-                        SessionInfo info = new SessionInfo();
-                        info.Name = name;
+                        float level = 0f;
+                        simpleVol.GetMasterVolume(out level);
+
+                        bool muted = false;
+                        simpleVol.GetMute(out muted);
+
+                        var info = new SessionInfo();
+                        info.Name = sessionName;
                         info.ProcessId = pid;
-                        info.Volume = vol;
+                        info.Volume = simpleVol;
                         info.Level = level;
                         info.Muted = muted;
-                        info.IsSystemSounds = isSys;
-                        list.Add(info);
+                        info.IsSystemSounds = isSysSounds;
 
-                        Marshal.ReleaseComObject(ctrl2);
+                        resultList.Add(info);
                     }
-                    catch
+                    catch (Exception)
                     {
-                        if (ctrl2 != null)
+                        errorCount++;
+                        if (simpleVol != null)
                         {
-                            try { Marshal.ReleaseComObject(ctrl2); } catch { }
+                            try { Marshal.ReleaseComObject(simpleVol); } catch (Exception) { }
                         }
-                        else if (ctrl != null)
+                        if (ctrl != null)
                         {
-                            try { Marshal.ReleaseComObject(ctrl); } catch { }
+                            try { Marshal.ReleaseComObject(ctrl); } catch (Exception) { }
                         }
                     }
                 }
+
+                LastStatus = "音訊工作階段：" + resultList.Count + " 個";
+                if (errorCount > 0)
+                {
+                    LastStatus = LastStatus + " (略過錯誤：" + errorCount + ")";
+                }
             }
-            catch
+            catch (Exception ex)
             {
+                LastStatus = "失敗階段：例外狀況 " + ex.Message;
             }
             finally
             {
-                if (sessionEnum != null) { try { Marshal.ReleaseComObject(sessionEnum); } catch { } }
-                if (mgr != null) { try { Marshal.ReleaseComObject(mgr); } catch { } }
-                if (endpoint != null) { try { Marshal.ReleaseComObject(endpoint); } catch { } }
-                if (enumerator != null) { try { Marshal.ReleaseComObject(enumerator); } catch { } }
+                if (sessionEnum != null) { try { Marshal.ReleaseComObject(sessionEnum); } catch (Exception) { } }
+                if (manager != null) { try { Marshal.ReleaseComObject(manager); } catch (Exception) { } }
+                if (device != null) { try { Marshal.ReleaseComObject(device); } catch (Exception) { } }
+                if (enumerator != null) { try { Marshal.ReleaseComObject(enumerator); } catch (Exception) { } }
             }
-            return list;
+
+            return resultList;
+        }
+
+        private static bool GetEndpointVolume(out IAudioEndpointVolume endpointVol)
+        {
+            endpointVol = null;
+            IMMDeviceEnumerator enumerator = null;
+            IMMDevice device = null;
+            try
+            {
+                enumerator = new MMDeviceEnumeratorComObject() as IMMDeviceEnumerator;
+                if (enumerator == null) return false;
+
+                if (enumerator.GetDefaultAudioEndpoint(0, 1, out device) != 0 || device == null) return false;
+
+                var iid = typeof(IAudioEndpointVolume).GUID;
+                object obj = null;
+                if (device.Activate(ref iid, 23, IntPtr.Zero, out obj) != 0 || obj == null) return false;
+
+                endpointVol = obj as IAudioEndpointVolume;
+                return endpointVol != null;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+            finally
+            {
+                if (device != null) { try { Marshal.ReleaseComObject(device); } catch (Exception) { } }
+                if (enumerator != null) { try { Marshal.ReleaseComObject(enumerator); } catch (Exception) { } }
+            }
         }
     }
 
@@ -1780,6 +2671,7 @@ public class MainForm : Form
         private Button btnRefresh;
         private Panel scrollPanel;
         private Label lblError;
+        private Label lblStatus;
         private System.Windows.Forms.Timer timerRefresh;
 
         private bool updating;
@@ -1795,7 +2687,7 @@ public class MainForm : Form
             this.topPanel = new Panel();
             this.topPanel.Dock = DockStyle.Top;
             this.topPanel.Height = 45;
-            this.topPanel.BackColor = Color.FromArgb(35, 35, 40);
+            this.topPanel.BackColor = Theme.Card;
 
             this.lblMasterTitle = new Label();
             this.lblMasterTitle.Text = "主音量";
@@ -1805,7 +2697,7 @@ public class MainForm : Form
 
             this.tbMaster = new TrackBar();
             this.tbMaster.Location = new Point(70, 8);
-            this.tbMaster.Size = new Size(200, 30);
+            this.tbMaster.Size = new Size(165, 30);
             this.tbMaster.Minimum = 0;
             this.tbMaster.Maximum = 100;
             this.tbMaster.TickStyle = TickStyle.None;
@@ -1816,13 +2708,13 @@ public class MainForm : Form
             this.lblMasterVal = new Label();
             this.lblMasterVal.Text = "0%";
             this.lblMasterVal.ForeColor = Color.FromArgb(220, 220, 225);
-            this.lblMasterVal.Location = new Point(275, 12);
+            this.lblMasterVal.Location = new Point(240, 12);
             this.lblMasterVal.Size = new Size(40, 20);
 
             this.chkMasterMute = new CheckBox();
             this.chkMasterMute.Text = "靜音";
             this.chkMasterMute.ForeColor = Color.FromArgb(220, 220, 225);
-            this.chkMasterMute.Location = new Point(320, 11);
+            this.chkMasterMute.Location = new Point(285, 11);
             this.chkMasterMute.Size = new Size(60, 22);
             this.chkMasterMute.MouseDown += new MouseEventHandler(OnMuteMouseDown);
             this.chkMasterMute.MouseUp += new MouseEventHandler(OnMuteMouseUp);
@@ -1841,12 +2733,12 @@ public class MainForm : Form
             this.topPanel.Controls.Add(this.tbMaster);
             this.topPanel.Controls.Add(this.lblMasterVal);
             this.topPanel.Controls.Add(this.chkMasterMute);
-            this.topPanel.Controls.Add(this.btnRefresh);
+            // 重新整理按鈕在音控台頁面標題列
 
             this.scrollPanel = new Panel();
             this.scrollPanel.Dock = DockStyle.Fill;
             this.scrollPanel.AutoScroll = true;
-            this.scrollPanel.BackColor = Color.FromArgb(30, 30, 34);
+            this.scrollPanel.BackColor = Theme.Bg;
 
             this.lblError = new Label();
             this.lblError.Text = "無法取得音訊裝置（此功能需在 Windows 上執行）";
@@ -1856,6 +2748,14 @@ public class MainForm : Form
             this.lblError.Visible = false;
 
             this.scrollPanel.Controls.Add(this.lblError);
+
+            this.lblStatus = new Label();
+            this.lblStatus.Text = "";
+            this.lblStatus.ForeColor = Theme.TextSub;
+            this.lblStatus.Font = Theme.F(8.5f, false);
+            this.lblStatus.Dock = DockStyle.Bottom;
+            this.lblStatus.Height = 20;
+            this.Controls.Add(this.lblStatus);
 
             this.Controls.Add(this.scrollPanel);
             this.Controls.Add(this.topPanel);
@@ -1988,6 +2888,8 @@ public class MainForm : Form
                 if (endpoint == null)
                 {
                     this.lblError.Visible = true;
+                    try { AudioApi.GetSessions(); } catch { }
+                    if (this.lblStatus != null) this.lblStatus.Text = "主音量取得失敗；" + AudioApi.LastStatus;
                     this.tbMaster.Enabled = false;
                     this.chkMasterMute.Enabled = false;
                     this.updating = false;
@@ -2013,6 +2915,7 @@ public class MainForm : Form
                 this.chkMasterMute.Checked = masterMute;
 
                 List<AudioApi.SessionInfo> newSessions = AudioApi.GetSessions();
+                if (this.lblStatus != null) this.lblStatus.Text = AudioApi.LastStatus;
                 this.currentSessions = newSessions;
                 RebuildSessionRows();
             }
@@ -2051,12 +2954,12 @@ public class MainForm : Form
                 lblName.Text = session.Name;
                 lblName.ForeColor = Color.FromArgb(220, 220, 225);
                 lblName.Location = new Point(10, y + 4);
-                lblName.Size = new Size(150, 20);
+                lblName.Size = new Size(105, 20);
                 lblName.AutoEllipsis = true;
 
                 TrackBar tb = new TrackBar();
-                tb.Location = new Point(165, y);
-                tb.Size = new Size(180, 30);
+                tb.Location = new Point(118, y);
+                tb.Size = new Size(150, 30);
                 tb.Minimum = 0;
                 tb.Maximum = 100;
                 tb.TickStyle = TickStyle.None;
@@ -2072,14 +2975,14 @@ public class MainForm : Form
                 Label lblVal = new Label();
                 lblVal.Text = sval.ToString() + "%";
                 lblVal.ForeColor = Color.FromArgb(220, 220, 225);
-                lblVal.Location = new Point(350, y + 4);
+                lblVal.Location = new Point(272, y + 4);
                 lblVal.Size = new Size(40, 20);
                 tb.Tag = session;
 
                 CheckBox chk = new CheckBox();
                 chk.Text = "靜音";
                 chk.ForeColor = Color.FromArgb(220, 220, 225);
-                chk.Location = new Point(395, y + 3);
+                chk.Location = new Point(318, y + 3);
                 chk.Size = new Size(60, 22);
                 chk.Checked = session.Muted;
                 chk.Tag = session;
@@ -2123,9 +3026,9 @@ public class MainForm : Form
 
                 foreach (Control c in this.scrollPanel.Controls)
                 {
-                    if (c is Label && c.Location.X == 350)
+                    if (c is Label && c.Location.X == 272)
                     {
-                        Control potentialTb = this.scrollPanel.GetChildAtPoint(new Point(170, c.Location.Y - 4));
+                        Control potentialTb = this.scrollPanel.GetChildAtPoint(new Point(123, c.Location.Y - 4));
                         if (potentialTb == tb)
                         {
                             c.Text = tb.Value.ToString() + "%";
@@ -2231,9 +3134,9 @@ internal static class BlackoutNative
             }
 
             Screen targetScreen = null;
-            if (s.BlackoutMonitor > 0 && s.BlackoutMonitor <= Screen.AllScreens.Length)
+            if (s.BlackoutMonitor >= 0 && s.BlackoutMonitor < Screen.AllScreens.Length)
             {
-                targetScreen = Screen.AllScreens[s.BlackoutMonitor - 1];
+                targetScreen = Screen.AllScreens[s.BlackoutMonitor];
             }
             else
             {
@@ -3181,8 +4084,9 @@ internal static class BlackoutNative
             for (int i = 0; i < Screen.AllScreens.Length; i++)
             {
                 Screen scr = Screen.AllScreens[i];
-                string sText = "螢幕 " + (i + 1).ToString() + "：" + scr.Bounds.Width.ToString() + "x" + scr.Bounds.Height.ToString();
-                if (scr.Primary) sText += "（主螢幕）";
+                string sText = string.Format("螢幕 {0}：{1}x{2} @ ({3},{4}){5}",
+                    i + 1, scr.Bounds.Width, scr.Bounds.Height, scr.Bounds.X, scr.Bounds.Y,
+                    scr.Primary ? "（主螢幕）" : "");
                 cmbMonitor.Items.Add(sText);
             }
             tp.Controls.Add(cmbMonitor);
@@ -3286,7 +4190,7 @@ internal static class BlackoutNative
                 if (ofd.ShowDialog() == DialogResult.OK)
                 {
                     tempChimeSoundPath = ofd.FileName;
-                    lblChimeSound.Text = Path.GetFileName(tempChimeSoundPath);
+                    lblChimeSound.Text = tempChimeSoundPath;
                 }
             };
             tp.Controls.Add(btnSelectSound);
@@ -3316,7 +4220,8 @@ internal static class BlackoutNative
                 PopulateSettingsObject(tempS);
                 tempS.ChimeSoundPath = tempChimeSoundPath;
                 ChimeEngine engine = new ChimeEngine(tempS);
-                engine.PlayPreview();
+                string st = engine.PlayPreview();
+                lblChimeSound.Text = st;
             };
             tp.Controls.Add(btnPreview);
             y += 45;
@@ -3592,7 +4497,7 @@ internal static class BlackoutNative
             }
             else
             {
-                lblChimeSound.Text = Path.GetFileName(tempChimeSoundPath);
+                lblChimeSound.Text = tempChimeSoundPath;
             }
 
             tbChimeVol.Value = settings.ChimeVolume;
@@ -3802,122 +4707,112 @@ public class ChimeEngine
         }
     }
 
-    public void PlayPreview()
+    public string PlayPreview()
     {
-        this.Play();
+        Play();
+        return LastPlayStatus;
     }
 
-    public void PlayGentleAlert()
-    {
-        try
-        {
-            int vol = 80;
-            if (this.settings != null)
-            {
-                vol = this.settings.ChimeVolume;
-            }
-            byte[] data = this.GenerateBellWavData(vol);
-            if (data != null)
-            {
-                if (this.currentPlayer != null)
-                {
-                    this.currentPlayer.Stop();
-                    this.currentPlayer.Dispose();
-                    this.currentPlayer = null;
-                }
-                if (this.currentStream != null)
-                {
-                    this.currentStream.Dispose();
-                    this.currentStream = null;
-                }
+    public string LastPlayStatus = "";
 
-                this.currentStream = new MemoryStream(data);
-                this.currentPlayer = new SoundPlayer(this.currentStream);
-                this.currentPlayer.Play();
+    private bool PlayCustomFile(string path, int volumePercent)
+    {
+        string ext = Path.GetExtension(path).ToLowerInvariant();
+        if (ext == ".wav")
+        {
+            try
+            {
+                if (currentPlayer != null)
+                {
+                    currentPlayer.Stop();
+                    currentPlayer.Dispose();
+                }
+                currentPlayer = new SoundPlayer(path);
+                currentPlayer.Play();
+                return true;
+            }
+            catch
+            {
+                return false;
             }
         }
-        catch
+    
+        mciSendString("close DeskConsoleMedia", IntPtr.Zero, 0, IntPtr.Zero);
+    
+        string openCmd = string.Format("open \"{0}\" alias DeskConsoleMedia", path);
+        int openResult = mciSendString(openCmd, IntPtr.Zero, 0, IntPtr.Zero);
+        if (openResult != 0)
         {
+            openCmd = string.Format("open \"{0}\" type mpegvideo alias DeskConsoleMedia", path);
+            openResult = mciSendString(openCmd, IntPtr.Zero, 0, IntPtr.Zero);
         }
+    
+        if (openResult != 0)
+        {
+            mciSendString("close DeskConsoleMedia", IntPtr.Zero, 0, IntPtr.Zero);
+            return false;
+        }
+    
+        int mciVolume = (int)((volumePercent / 100.0) * 1000);
+        string volCmd = string.Format("setaudio DeskConsoleMedia volume to {0}", mciVolume);
+        mciSendString(volCmd, IntPtr.Zero, 0, IntPtr.Zero);
+    
+        string playCmd = "play DeskConsoleMedia from 0";
+        int playResult = mciSendString(playCmd, IntPtr.Zero, 0, IntPtr.Zero);
+        if (playResult != 0)
+        {
+            mciSendString("close DeskConsoleMedia", IntPtr.Zero, 0, IntPtr.Zero);
+            return false;
+        }
+    
+        return true;
     }
 
     private void Play()
     {
+        string path = settings != null ? settings.ChimeSoundPath : "";
+        int volume = settings != null ? settings.ChimeVolume : 80;
+        if (!string.IsNullOrEmpty(path))
+        {
+            if (!File.Exists(path))
+            {
+                LastPlayStatus = "音效檔不存在：" + path + "，改播預設鈴聲";
+            }
+            else if (PlayCustomFile(path, volume))
+            {
+                LastPlayStatus = "已播放自訂音效：" + Path.GetFileName(path);
+                return;
+            }
+            else
+            {
+                LastPlayStatus = "自訂音效播放失敗：" + Path.GetFileName(path) + "，改播預設鈴聲";
+            }
+        }
+        else
+        {
+            LastPlayStatus = "預設鈴聲";
+        }
+        PlayBell(volume);
+    }
+
+    public void PlayGentleAlert()
+    {
+        PlayBell(settings != null ? settings.ChimeVolume : 80);
+    }
+
+    private void PlayBell(int volume)
+    {
         try
         {
-            bool playedCustom = false;
-            if (this.settings != null && !string.IsNullOrEmpty(this.settings.ChimeSoundPath))
-            {
-                string path = this.settings.ChimeSoundPath;
-                if (File.Exists(path))
-                {
-                    try
-                    {
-                        string ext = Path.GetExtension(path).ToLower();
-                        string typeName = "mpegvideo";
-                        if (ext == ".wav")
-                        {
-                            typeName = "waveaudio";
-                        }
-
-                        string openCmd = string.Format("open \"{0}\" type {1} alias DeskConsoleMedia", path, typeName);
-                        int openRes = mciSendString(openCmd, IntPtr.Zero, 0, IntPtr.Zero);
-                        if (openRes == 0)
-                        {
-                            int vol = 0;
-                            if (this.settings != null)
-                            {
-                                vol = this.settings.ChimeVolume * 10;
-                            }
-                            if (vol < 0) vol = 0;
-                            if (vol > 1000) vol = 1000;
-
-                            string setVolCmd = string.Format("setaudio DeskConsoleMedia volume to {0}", vol);
-                            mciSendString(setVolCmd, IntPtr.Zero, 0, IntPtr.Zero);
-
-                            string playCmd = "play DeskConsoleMedia from 0";
-                            mciSendString(playCmd, IntPtr.Zero, 0, IntPtr.Zero);
-
-                            playedCustom = true;
-                        }
-                    }
-                    catch
-                    {
-                    }
-                }
-            }
-
-            if (!playedCustom)
-            {
-                int vol = 100;
-                if (this.settings != null)
-                {
-                    vol = this.settings.ChimeVolume;
-                }
-                byte[] data = this.GenerateBellWavData(vol);
-                if (data != null)
-                {
-                    if (this.currentPlayer != null)
-                    {
-                        this.currentPlayer.Stop();
-                        this.currentPlayer.Dispose();
-                        this.currentPlayer = null;
-                    }
-                    if (this.currentStream != null)
-                    {
-                        this.currentStream.Dispose();
-                        this.currentStream = null;
-                    }
-
-                    this.currentStream = new MemoryStream(data);
-                    this.currentPlayer = new SoundPlayer(this.currentStream);
-                    this.currentPlayer.Play();
-                }
-            }
+            byte[] data = GenerateBellWavData(volume);
+            if (data == null) return;
+            if (currentPlayer != null) { currentPlayer.Stop(); currentPlayer.Dispose(); currentPlayer = null; }
+            if (currentStream != null) { currentStream.Dispose(); currentStream = null; }
+            currentStream = new MemoryStream(data);
+            currentPlayer = new SoundPlayer(currentStream);
+            currentPlayer.Play();
         }
-        catch
-        {
-        }
+        catch { }
     }
 
     private byte[] GenerateBellWavData(int volumePercent)

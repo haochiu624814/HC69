@@ -12,7 +12,9 @@ Windows 桌面主控台（C# WinForms，.NET Framework 4.8，單一檔案 `Progr
   - **多程式捷徑**：一次拖入多個檔案會組成一個群組捷徑，點一下同時開啟全部程式；右鍵「編輯」可改名、增減程式清單。
 - **整點報時**（整合 TimeChime）：整點或整點+半點、可設定時段（含跨夜）或全天、內建雙音鈴聲或自訂音效（wav/mp3/wma/m4a）、試聽與音量。
 - **專注模式**：一鍵切換，可設定：黑屏其他螢幕、靜音白名單以外的程式（結束自動還原）、暫停報時、隱藏 Dock、開始時啟動指定程式、專注計時（時間到鈴聲＋系統匣通知，可自動結束）。
-- 系統匣常駐、關閉縮到系統匣、開機自動啟動（系統匣選單）、單一執行個體。
+- **手機 App 風介面**：深色卡片版面，底部四分頁（主控台 / 音控台 / 專注 / 設定）。
+- **小資訊塊**：按視窗右上角 X 會縮成桌面上的小型長方資訊塊（時鐘、CPU/RAM、專注狀態、下次報時），半透明、僅高於桌面、可拖曳並記住位置；雙擊或呼叫快捷鍵還原主控台，右鍵選單可設定/黑屏/專注/結束。
+- 系統匣常駐、開機自動啟動（系統匣選單）、單一執行個體；結束程式請用系統匣或小資訊塊右鍵選單的「結束」。
 
 ## 預設快捷鍵（皆可在設定中自訂）
 
@@ -31,7 +33,7 @@ Windows 桌面主控台（C# WinForms，.NET Framework 4.8，單一檔案 `Progr
 Windows（.NET Framework csc）：
 
 ```
-C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /target:winexe /out:DeskConsole.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll Program.cs
+C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /target:winexe /win32icon:DeskConsole.ico /out:DeskConsole.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll Program.cs
 ```
 
 授權：MIT（見 repo 根目錄 LICENSE，Copyright (c) 2026 HC69）

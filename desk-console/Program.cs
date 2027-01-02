@@ -1,4 +1,4 @@
-// DeskConsole - 主控台：系統資訊 / 音控台 / 螢幕黑屏 / Dock 快捷列 / 整點報時 / 專注模式
+// DeskConsole - 主控台：系統資訊 / 螢幕黑屏 / Dock 快捷列 / 整點報時 / 專注模式
 // MIT License, Copyright (c) 2026 HC69
 using System;
 using System.IO;
@@ -24,12 +24,23 @@ public class Settings
 {
     public string HotkeySummon = "Ctrl+Alt+D";
     public string HotkeyBlackout = "Ctrl+Alt+B";
-    public string HotkeyMute = "Ctrl+Alt+M";
     public string HotkeyDock = "Ctrl+Alt+K";
     public string HotkeyFocus = "Ctrl+Alt+F";
 
     public double Opacity = 0.88;
-    public string DockSide = "Right";
+    public string DockSide = "Right"; // 舊版相容，同步自 DockEdge
+    public int DockMonitor = -1; // -1=主螢幕，否則 Screen.AllScreens 索引
+    public string DockEdge = "Right"; // Top/Bottom/Left/Right
+    public int DockOffsetAlong = 0; // 沿邊微調 px
+    public int DockOffsetEdge = 0; // 距邊距離 px
+    public string DockAlign = "Center"; // Center/Start/End
+    public int DockIconSize = 48;
+    public bool DockMagnify = true;
+    public int DockZoomSize = 72;
+    public bool DockAutoHide = false;
+    public double DockOpacity = 0.92;
+    public bool DockTopmost = false; // false=桌面層，true=永遠最上層
+    public bool DockLock = false; // 鎖定圖示不可拖曳排序
     public int BlackoutMonitor = -1;
     public bool DockVisible = true;
     public int MiniX = -1;
@@ -46,14 +57,12 @@ public class Settings
     public int ChimeVolume = 80;
 
     public bool FocusBlackout = true;
-    public bool FocusMuteOthers = true;
     public bool FocusPauseChime = true;
     public bool FocusHideDock = true;
     public bool FocusLaunchPrograms = false;
     public int FocusMinutes = 0;
     public bool FocusAutoExit = true;
 
-    public List<string> FocusWhitelist = new List<string>();
     public List<string> FocusLaunchPaths = new List<string>();
 
     public string SettingsPath()
@@ -105,11 +114,22 @@ public class Settings
 
                 if (key == "hotkeysummon") HotkeySummon = val;
                 else if (key == "hotkeyblackout") HotkeyBlackout = val;
-                else if (key == "hotkeymute") HotkeyMute = val;
                 else if (key == "hotkeydock") HotkeyDock = val;
                 else if (key == "hotkeyfocus") HotkeyFocus = val;
                 else if (key == "opacity") double.TryParse(val, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out Opacity);
-                else if (key == "dockside") DockSide = val;
+                else if (key == "dockside") { DockSide = val; DockEdge = string.Compare(val, "left", StringComparison.OrdinalIgnoreCase) == 0 ? "Left" : "Right"; }
+                else if (key == "dockmonitor") int.TryParse(val, out DockMonitor);
+                else if (key == "dockedge") DockEdge = val;
+                else if (key == "dockoffsetalong") int.TryParse(val, out DockOffsetAlong);
+                else if (key == "dockoffsetedge") int.TryParse(val, out DockOffsetEdge);
+                else if (key == "dockalign") DockAlign = val;
+                else if (key == "dockiconsize") int.TryParse(val, out DockIconSize);
+                else if (key == "dockmagnify") bool.TryParse(val, out DockMagnify);
+                else if (key == "dockzoomsize") int.TryParse(val, out DockZoomSize);
+                else if (key == "dockautohide") bool.TryParse(val, out DockAutoHide);
+                else if (key == "dockopacity") double.TryParse(val, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out DockOpacity);
+                else if (key == "docktopmost") bool.TryParse(val, out DockTopmost);
+                else if (key == "docklock") bool.TryParse(val, out DockLock);
                 else if (key == "blackoutmonitor") int.TryParse(val, out BlackoutMonitor);
                 else if (key == "dockvisible") bool.TryParse(val, out DockVisible);
                 else if (key == "minix") int.TryParse(val, out MiniX);
@@ -122,7 +142,6 @@ public class Settings
                 else if (key == "chimesoundpath") ChimeSoundPath = val;
                 else if (key == "chimevolume") int.TryParse(val, out ChimeVolume);
                 else if (key == "focusblackout") bool.TryParse(val, out FocusBlackout);
-                else if (key == "focusmuteothers") bool.TryParse(val, out FocusMuteOthers);
                 else if (key == "focuspausechime") bool.TryParse(val, out FocusPauseChime);
                 else if (key == "focushidedock") bool.TryParse(val, out FocusHideDock);
                 else if (key == "focuslaunchprograms") bool.TryParse(val, out FocusLaunchPrograms);
@@ -141,10 +160,6 @@ public class Settings
                         currentGroup.Paths.Add(val);
                     }
                 }
-                else if (key == "whitelist")
-                {
-                    FocusWhitelist.Add(val);
-                }
                 else if (key == "focuslaunch")
                 {
                     FocusLaunchPaths.Add(val);
@@ -153,6 +168,14 @@ public class Settings
             if (Opacity < 0.2 || Opacity > 1.0 || double.IsNaN(Opacity)) Opacity = 0.88;
             if (ChimeVolume < 0) ChimeVolume = 0;
             if (ChimeVolume > 100) ChimeVolume = 100;
+            if (DockIconSize < 24) DockIconSize = 24;
+            if (DockIconSize > 96) DockIconSize = 96;
+            if (DockZoomSize < DockIconSize) DockZoomSize = DockIconSize;
+            if (DockZoomSize > 160) DockZoomSize = 160;
+            if (DockOpacity < 0.2 || DockOpacity > 1.0 || double.IsNaN(DockOpacity)) DockOpacity = 0.92;
+            if (DockEdge != "Top" && DockEdge != "Bottom" && DockEdge != "Left" && DockEdge != "Right") DockEdge = "Right";
+            if (DockAlign != "Center" && DockAlign != "Start" && DockAlign != "End") DockAlign = "Center";
+            DockSide = DockEdge;
         }
         catch (Exception ex)
         {
@@ -168,11 +191,22 @@ public class Settings
             List<string> lines = new List<string>();
             lines.Add("hotkeySummon=" + HotkeySummon);
             lines.Add("hotkeyBlackout=" + HotkeyBlackout);
-            lines.Add("hotkeyMute=" + HotkeyMute);
             lines.Add("hotkeyDock=" + HotkeyDock);
             lines.Add("hotkeyFocus=" + HotkeyFocus);
             lines.Add("opacity=" + Opacity.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            lines.Add("dockSide=" + DockSide);
+            lines.Add("dockSide=" + DockEdge);
+            lines.Add("dockMonitor=" + DockMonitor);
+            lines.Add("dockEdge=" + DockEdge);
+            lines.Add("dockOffsetAlong=" + DockOffsetAlong);
+            lines.Add("dockOffsetEdge=" + DockOffsetEdge);
+            lines.Add("dockAlign=" + DockAlign);
+            lines.Add("dockIconSize=" + DockIconSize);
+            lines.Add("dockMagnify=" + DockMagnify.ToString());
+            lines.Add("dockZoomSize=" + DockZoomSize);
+            lines.Add("dockAutoHide=" + DockAutoHide.ToString());
+            lines.Add("dockOpacity=" + DockOpacity.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            lines.Add("dockTopmost=" + DockTopmost.ToString());
+            lines.Add("dockLock=" + DockLock.ToString());
             lines.Add("blackoutMonitor=" + BlackoutMonitor);
             lines.Add("dockVisible=" + DockVisible.ToString());
             lines.Add("miniX=" + MiniX);
@@ -185,17 +219,12 @@ public class Settings
             lines.Add("chimeSoundPath=" + ChimeSoundPath);
             lines.Add("chimeVolume=" + ChimeVolume);
             lines.Add("focusBlackout=" + FocusBlackout.ToString());
-            lines.Add("focusMuteOthers=" + FocusMuteOthers.ToString());
             lines.Add("focusPauseChime=" + FocusPauseChime.ToString());
             lines.Add("focusHideDock=" + FocusHideDock.ToString());
             lines.Add("focusLaunchPrograms=" + FocusLaunchPrograms.ToString());
             lines.Add("focusMinutes=" + FocusMinutes);
             lines.Add("focusAutoExit=" + FocusAutoExit.ToString());
 
-            for (int i = 0; i < FocusWhitelist.Count; i++)
-            {
-                lines.Add("whitelist=" + FocusWhitelist[i]);
-            }
             for (int i = 0; i < FocusLaunchPaths.Count; i++)
             {
                 lines.Add("focusLaunch=" + FocusLaunchPaths[i]);
@@ -441,9 +470,9 @@ public static class NativeMethods
             mem.dwLength = (uint)Marshal.SizeOf(typeof(MEMORYSTATUSEX));
             if (GlobalMemoryStatusEx(ref mem))
             {
-                percent = mem.dwMemoryLoad;
                 totalGB = (double)mem.ullTotalPhys / (1024.0 * 1024.0 * 1024.0);
                 usedGB = (double)(mem.ullTotalPhys - mem.ullAvailPhys) / (1024.0 * 1024.0 * 1024.0);
+                percent = totalGB > 0 ? usedGB * 100.0 / totalGB : mem.dwMemoryLoad;
                 return true;
             }
         }
@@ -470,7 +499,7 @@ public static class NativeMethods
 
     public static class AppInfo
     {
-        public const string Version = "1.3";
+        public const string Version = "1.4";
     }
 
     public static class ErrorLog
@@ -691,7 +720,7 @@ static class Program
                 for (int i = 0; i < args.Length; i++)
                 {
                     string a = args[i] == null ? "" : args[i].ToLowerInvariant();
-                    if (a.StartsWith("--page=") || a == "--mini" || a == "--settings")
+                    if (a.StartsWith("--page=") || a == "--mini" || a.StartsWith("--settings") || a.StartsWith("--dock="))
                     {
                         string dbg = a;
                         mainForm.Shown += delegate { mainForm.DebugNavigate(dbg); };
@@ -1170,12 +1199,392 @@ public static class AppIcon
         }
     }
 
+
+    public static class HotkeyStatus
+    {
+        // key: summon/blackout/dock/focus ; value: 註冊是否成功（MainForm 填入，設定頁顯示）
+        public static Dictionary<string, bool> Map = new Dictionary<string, bool>();
+        public static string Describe(string key)
+        {
+            bool ok;
+            if (Map.TryGetValue(key, out ok))
+                return ok ? "已註冊" : "註冊失敗（可能被其他程式占用）";
+            return "尚未註冊";
+        }
+    }
+
+public class CpuMonitor
+    {
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetSystemTimes(out System.Runtime.InteropServices.ComTypes.FILETIME lpIdleTime, out System.Runtime.InteropServices.ComTypes.FILETIME lpKernelTime, out System.Runtime.InteropServices.ComTypes.FILETIME lpUserTime);
+
+        private PerformanceCounter _counter;
+        private bool _counterInitialized;
+        private bool _counterFailed;
+        private string _sourceName;
+        private double _smoothed;
+        private bool _hasSampled;
+
+        private ulong _prevIdle;
+        private ulong _prevKernel;
+        private ulong _prevUser;
+        private bool _hasSystemTimesPrev;
+
+        public CpuMonitor()
+        {
+            // 先建立並預熱計數器，第一次 Sample()（約 1 秒後）才有真實區間值
+            try
+            {
+                _counter = new PerformanceCounter("Processor Information", "% Processor Utility", "_Total", true);
+                _counter.NextValue();
+                _counterInitialized = true;
+                _sourceName = "Processor Utility";
+            }
+            catch
+            {
+                _counterFailed = true;
+                _counter = null;
+            }
+        }
+
+        public string SourceName
+        {
+            get
+            {
+                if (_sourceName == null)
+                {
+                    _sourceName = "GetSystemTimes";
+                }
+                return _sourceName;
+            }
+        }
+
+        public double Sample()
+        {
+            double raw = 0.0;
+            bool success = false;
+
+            if (!_counterFailed)
+            {
+                try
+                {
+                    if (!_counterInitialized)
+                    {
+                        _counter = new PerformanceCounter("Processor Information", "% Processor Utility", "_Total", true);
+                        _counter.NextValue();
+                        _counterInitialized = true;
+                        _sourceName = "Processor Utility";
+                    }
+
+                    if (_counterInitialized && _counter != null)
+                    {
+                        raw = _counter.NextValue();
+                        if (raw < 0.0)
+                        {
+                            raw = 0.0;
+                        }
+                        if (raw > 100.0)
+                        {
+                            raw = 100.0;
+                        }
+                        success = true;
+                    }
+                }
+                catch
+                {
+                    _counterFailed = true;
+                    if (_counter != null)
+                    {
+                        try { _counter.Dispose(); } catch { }
+                        _counter = null;
+                    }
+                }
+            }
+
+            if (!success)
+            {
+                _sourceName = "GetSystemTimes";
+                if (TrySampleSystemTimes(out raw))
+                {
+                    success = true;
+                }
+                else
+                {
+                    if (!_hasSampled)
+                    {
+                        return 0.0;
+                    }
+                    return _smoothed;
+                }
+            }
+
+            if (!_hasSampled)
+            {
+                _smoothed = raw;
+                _hasSampled = true;
+            }
+            else
+            {
+                _smoothed = (_smoothed * 0.6) + (raw * 0.4);
+            }
+
+            if (_smoothed < 0.0)
+            {
+                _smoothed = 0.0;
+            }
+            if (_smoothed > 100.0)
+            {
+                _smoothed = 100.0;
+            }
+
+            return _smoothed;
+        }
+
+        private bool TrySampleSystemTimes(out double percent)
+        {
+            percent = 0.0;
+            try
+            {
+                System.Runtime.InteropServices.ComTypes.FILETIME idleFt, kernelFt, userFt;
+                if (!GetSystemTimes(out idleFt, out kernelFt, out userFt))
+                {
+                    return false;
+                }
+
+                ulong idle = ((ulong)(uint)idleFt.dwHighDateTime << 32) | (uint)idleFt.dwLowDateTime;
+                ulong kernel = ((ulong)(uint)kernelFt.dwHighDateTime << 32) | (uint)kernelFt.dwLowDateTime;
+                ulong user = ((ulong)(uint)userFt.dwHighDateTime << 32) | (uint)userFt.dwLowDateTime;
+
+                if (!_hasSystemTimesPrev)
+                {
+                    _prevIdle = idle;
+                    _prevKernel = kernel;
+                    _prevUser = user;
+                    _hasSystemTimesPrev = true;
+                    return false;
+                }
+
+                ulong idleDelta = idle - _prevIdle;
+                ulong kernelDelta = kernel - _prevKernel;
+                ulong userDelta = user - _prevUser;
+
+                _prevIdle = idle;
+                _prevKernel = kernel;
+                _prevUser = user;
+
+                ulong totalKernelUser = kernelDelta + userDelta;
+                if (idleDelta > totalKernelUser)
+                {
+                    return false;
+                }
+
+                ulong total = totalKernelUser;
+                if (total == 0)
+                {
+                    return false;
+                }
+
+                ulong active = total - idleDelta;
+                percent = (double)active * 100.0 / (double)total;
+
+                if (percent < 0.0)
+                {
+                    percent = 0.0;
+                }
+                if (percent > 100.0)
+                {
+                    percent = 100.0;
+                }
+
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
+public static class WavVolume
+{
+    public static MemoryStream ScaleWavFile(string path, int volumePercent)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+                return null;
+
+            if (volumePercent < 0) volumePercent = 0;
+            if (volumePercent > 100) volumePercent = 100;
+
+            double scale = volumePercent / 100.0;
+
+            byte[] fileBytes = File.ReadAllBytes(path);
+            if (fileBytes.Length < 12)
+                return null;
+
+            MemoryStream source = new MemoryStream(fileBytes);
+            BinaryReader reader = new BinaryReader(source);
+
+            if (reader.ReadUInt32() != 0x46464952) // "RIFF"
+                return null;
+
+            uint fileSize = reader.ReadUInt32();
+            if (reader.ReadUInt32() != 0x45564157) // "WAVE"
+                return null;
+
+            MemoryStream dest = new MemoryStream();
+            BinaryWriter writer = new BinaryWriter(dest);
+
+            writer.Write(0x46464952);
+            writer.Write(fileSize);
+            writer.Write(0x45564157);
+
+            ushort audioFormat = 0;
+            ushort bitsPerSample = 0;
+            bool extensiblePcm = false;
+            bool fmtFound = false;
+            bool dataFound = false;
+
+            while (source.Position + 8 <= source.Length)
+            {
+                uint chunkId = reader.ReadUInt32();
+                uint chunkSize = reader.ReadUInt32();
+                long chunkDataPos = source.Position;
+
+                if (source.Position + chunkSize > source.Length)
+                    return null;
+
+                if (chunkId == 0x20746D66) // "fmt "
+                {
+                    if (chunkSize < 16) return null;
+                    audioFormat = reader.ReadUInt16();
+                    reader.ReadUInt16(); // NumChannels
+                    reader.ReadUInt32(); // SampleRate
+                    reader.ReadUInt32(); // ByteRate
+                    reader.ReadUInt16(); // BlockAlign
+                    bitsPerSample = reader.ReadUInt16();
+
+                    source.Position = chunkDataPos;
+                    byte[] fmtData = reader.ReadBytes((int)chunkSize);
+                    if (audioFormat == 0xFFFE && fmtData.Length >= 26 && fmtData[24] == 1 && fmtData[25] == 0)
+                        extensiblePcm = true;
+
+                    writer.Write(chunkId);
+                    writer.Write(chunkSize);
+                    writer.Write(fmtData);
+
+                    fmtFound = true;
+                }
+                else if (chunkId == 0x61746164) // "data"
+                {
+                    if (!fmtFound) return null;
+                    if (audioFormat != 1 && !extensiblePcm) return null; // PCM only
+
+                    if (bitsPerSample != 8 && bitsPerSample != 16 && bitsPerSample != 24 && bitsPerSample != 32)
+                        return null;
+
+                    byte[] dataBytes = reader.ReadBytes((int)chunkSize);
+
+                    ScaleData(dataBytes, bitsPerSample, scale);
+
+                    writer.Write(chunkId);
+                    writer.Write((uint)dataBytes.Length);
+                    writer.Write(dataBytes);
+
+                    dataFound = true;
+                }
+                else
+                {
+                    byte[] otherData = reader.ReadBytes((int)chunkSize);
+                    writer.Write(chunkId);
+                    writer.Write(chunkSize);
+                    writer.Write(otherData);
+                }
+
+                if ((chunkSize % 2) != 0)
+                {
+                    if (source.Position < source.Length)
+                    {
+                        byte pad = reader.ReadByte();
+                        writer.Write(pad);
+                    }
+                }
+            }
+
+            if (!fmtFound || !dataFound)
+                return null;
+
+            dest.Position = 0;
+            return dest;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void ScaleData(byte[] data, ushort bitsPerSample, double scale)
+    {
+        int bytesPerSample = bitsPerSample / 8;
+        int totalSamples = data.Length / bytesPerSample;
+
+        for (int i = 0; i < totalSamples; i++)
+        {
+            int offset = i * bytesPerSample;
+
+            if (bitsPerSample == 8)
+            {
+                int sample = data[offset] - 128;
+                sample = (int)(sample * scale);
+                data[offset] = (byte)(sample + 128);
+            }
+            else if (bitsPerSample == 16)
+            {
+                short sample = (short)(data[offset] | (data[offset + 1] << 8));
+                int scaled = (int)(sample * scale);
+                if (scaled > 32767) scaled = 32767;
+                if (scaled < -32768) scaled = -32768;
+                data[offset] = (byte)(scaled & 0xFF);
+                data[offset + 1] = (byte)((scaled >> 8) & 0xFF);
+            }
+            else if (bitsPerSample == 24)
+            {
+                int sample = data[offset] | (data[offset + 1] << 8) | (data[offset + 2] << 16);
+                if ((sample & 0x800000) != 0)
+                {
+                    sample |= unchecked((int)0xFF000000);
+                }
+                long scaled = (long)(sample * scale);
+                if (scaled > 8388607) scaled = 8388607;
+                if (scaled < -8388608) scaled = -8388608;
+                int intVal = (int)scaled;
+                data[offset] = (byte)(intVal & 0xFF);
+                data[offset + 1] = (byte)((intVal >> 8) & 0xFF);
+                data[offset + 2] = (byte)((intVal >> 16) & 0xFF);
+            }
+            else if (bitsPerSample == 32)
+            {
+                int sample = data[offset] | (data[offset + 1] << 8) | (data[offset + 2] << 16) | (data[offset + 3] << 24);
+                long scaled = (long)(sample * scale);
+                if (scaled > 2147483647L) scaled = 2147483647L;
+                if (scaled < -2147483648L) scaled = -2147483648L;
+                int intVal = (int)scaled;
+                data[offset] = (byte)(intVal & 0xFF);
+                data[offset + 1] = (byte)((intVal >> 8) & 0xFF);
+                data[offset + 2] = (byte)((intVal >> 16) & 0xFF);
+                data[offset + 3] = (byte)((intVal >> 24) & 0xFF);
+            }
+        }
+    }
+}
+
 public class MainForm : Form
 {
     private Settings settings;
     private ChimeEngine chimeEngine;
     private DockForm dockForm;
-    private AudioMixerPanel audioPanel;
+    private CpuMonitor cpuMonitor = new CpuMonitor();
 
     private NotifyIcon trayIcon;
     private ContextMenuStrip trayMenu;
@@ -1193,17 +1602,12 @@ public class MainForm : Form
     private Button btnDock;
     private Button btnFocus;
     private Button btnSettings;
-    private Button btnRefreshAudio;
 
-    private ulong prevIdle = 0;
-    private ulong prevKernel = 0;
-    private ulong prevUser = 0;
     private long prevNetRecv = -1;
     private long prevNetSent = -1;
     private DateTime prevNetTime = DateTime.MinValue;
 
     private Panel pageHome;
-    private Panel pageAudio;
     private Panel pageFocus;
     private Panel pageSettings;
     private Button[] tabButtons;
@@ -1230,11 +1634,9 @@ public class MainForm : Form
     private bool focusAlerted = false;
     private bool dockWasVisible = false;
     private bool blackoutWasActiveByFocus = false;
-    private Dictionary<string, bool> priorMute = new Dictionary<string, bool>();
 
     private const int HOTKEY_SUMMON = 1;
     private const int HOTKEY_BLACKOUT = 2;
-    private const int HOTKEY_MUTE = 3;
     private const int HOTKEY_DOCK = 4;
     private const int HOTKEY_FOCUS = 5;
 
@@ -1299,8 +1701,6 @@ public class MainForm : Form
         btnDock = new Button();
         btnFocus = new Button();
         btnSettings = new Button();
-        btnRefreshAudio = new Button();
-        audioPanel = new AudioMixerPanel();
 
         Label lblAppTitle = new Label();
         lblAppTitle.Text = "DeskConsole v" + AppInfo.Version;
@@ -1347,10 +1747,10 @@ public class MainForm : Form
         pnlTab.BackColor = Theme.Card;
         this.Controls.Add(pnlTab);
 
-        tabButtons = new Button[4];
-        string[] tabNames = new string[] { "主控台", "音控台", "專注", "設定" };
-        int tabW = 440 / 4;
-        for (int i = 0; i < 4; i++)
+        tabButtons = new Button[3];
+        string[] tabNames = new string[] { "主控台", "專注", "設定" };
+        int tabW = 440 / 3;
+        for (int i = 0; i < 3; i++)
         {
             Button b = new Button();
             b.Text = tabNames[i];
@@ -1366,12 +1766,10 @@ public class MainForm : Form
         }
 
         pageHome = CreatePagePanel();
-        pageAudio = CreatePagePanel();
         pageFocus = CreatePagePanel();
         pageSettings = CreatePagePanel();
 
         BuildHomePage();
-        BuildAudioPage();
         BuildFocusPage();
         BuildSettingsPage();
 
@@ -1515,33 +1913,6 @@ public class MainForm : Form
         pageHome.Controls.Add(btn);
     }
 
-    private void BuildAudioPage()
-    {
-        Label lblAudioTitle = new Label();
-        lblAudioTitle.Text = "音控台";
-        lblAudioTitle.Font = Theme.F(14, true);
-        lblAudioTitle.ForeColor = Theme.TextMain;
-        lblAudioTitle.Location = new System.Drawing.Point(0, 0);
-        lblAudioTitle.Size = new System.Drawing.Size(200, 30);
-        lblAudioTitle.AutoSize = false;
-        pageAudio.Controls.Add(lblAudioTitle);
-
-        btnRefreshAudio.Text = "重新整理";
-        btnRefreshAudio.Font = Theme.F(9, false);
-        btnRefreshAudio.BackColor = Theme.Card;
-        btnRefreshAudio.ForeColor = Theme.TextMain;
-        btnRefreshAudio.FlatStyle = FlatStyle.Flat;
-        btnRefreshAudio.FlatAppearance.BorderColor = Theme.CardBorder;
-        btnRefreshAudio.Location = new System.Drawing.Point(308, 0);
-        btnRefreshAudio.Size = new System.Drawing.Size(100, 30);
-        btnRefreshAudio.Click += OnBtnRefreshAudio;
-        pageAudio.Controls.Add(btnRefreshAudio);
-
-        audioPanel.Location = new System.Drawing.Point(0, 40);
-        audioPanel.Size = new System.Drawing.Size(408, 520);
-        pageAudio.Controls.Add(audioPanel);
-    }
-
     private void BuildFocusPage()
     {
         CardPanel cardFocusMain = new CardPanel();
@@ -1606,7 +1977,7 @@ public class MainForm : Form
         cardInfo.Controls.Add(lblInfoTitle);
 
         Label lblInfoDesc = new Label();
-        lblInfoDesc.Text = "• 黑屏其他螢幕、靜音白名單以外程式\n• 暫停報時、隱藏 Dock、自動啟動程式\n• 可設定計時，時間到提醒並自動結束\n細項在設定視窗的專注分頁逐項開關";
+        lblInfoDesc.Text = "• 黑屏其他螢幕、暫停報時、隱藏 Dock\n• 自動啟動指定程式\n• 可設定計時，時間到提醒並自動結束\n細項在設定視窗的專注分頁逐項開關";
         lblInfoDesc.Font = Theme.F(10, false);
         lblInfoDesc.ForeColor = Theme.TextSub;
         lblInfoDesc.Location = new System.Drawing.Point(16, 48);
@@ -1677,11 +2048,12 @@ public class MainForm : Form
 
     private void ShowPage(int index)
     {
+        if (index < 0) index = 0;
+        if (index > 2) index = 2;
         currentPage = index;
         pageHome.Visible = (index == 0);
-        pageAudio.Visible = (index == 1);
-        pageFocus.Visible = (index == 2);
-        pageSettings.Visible = (index == 3);
+        pageFocus.Visible = (index == 1);
+        pageSettings.Visible = (index == 2);
 
         for (int i = 0; i < tabButtons.Length; i++)
         {
@@ -1697,11 +2069,6 @@ public class MainForm : Form
             }
         }
 
-        if (index == 1 && audioPanel != null)
-        {
-            try { audioPanel.EnsureStarted(); } catch { }
-            try { audioPanel.RefreshMixer(); } catch { }
-        }
     }
 
     public void SyncFocusPage()
@@ -1767,38 +2134,56 @@ public class MainForm : Form
 
     private void UpdateHintLabel()
     {
-        lblHint.Text = string.Format("熱鍵提示：召喚 [{0}] | 黑屏 [{1}] | 靜音 [{2}] | Dock [{3}] | 專注 [{4}]",
-            settings.HotkeySummon, settings.HotkeyBlackout, settings.HotkeyMute, settings.HotkeyDock, settings.HotkeyFocus);
+        lblHint.Text = string.Format("召喚主控台 [{0}]（{1}）\n黑屏 [{2}]（{3}）\nDock 開關 [{4}]（{5}）\n專注模式 [{6}]（{7}）",
+            settings.HotkeySummon, HotkeyStatus.Describe("summon"),
+            settings.HotkeyBlackout, HotkeyStatus.Describe("blackout"),
+            settings.HotkeyDock, HotkeyStatus.Describe("dock"),
+            settings.HotkeyFocus, HotkeyStatus.Describe("focus"));
     }
 
     private void RegisterHotkeys()
     {
         try { HotkeyHelper.UnregisterHotKey(this.Handle, HOTKEY_SUMMON); } catch { }
         try { HotkeyHelper.UnregisterHotKey(this.Handle, HOTKEY_BLACKOUT); } catch { }
-        try { HotkeyHelper.UnregisterHotKey(this.Handle, HOTKEY_MUTE); } catch { }
         try { HotkeyHelper.UnregisterHotKey(this.Handle, HOTKEY_DOCK); } catch { }
         try { HotkeyHelper.UnregisterHotKey(this.Handle, HOTKEY_FOCUS); } catch { }
 
-        RegisterSingleHotkey(settings.HotkeySummon, HOTKEY_SUMMON);
-        RegisterSingleHotkey(settings.HotkeyBlackout, HOTKEY_BLACKOUT);
-        RegisterSingleHotkey(settings.HotkeyMute, HOTKEY_MUTE);
-        RegisterSingleHotkey(settings.HotkeyDock, HOTKEY_DOCK);
-        RegisterSingleHotkey(settings.HotkeyFocus, HOTKEY_FOCUS);
+        HotkeyStatus.Map["summon"] = RegisterSingleHotkey(settings.HotkeySummon, HOTKEY_SUMMON, "召喚主控台");
+        HotkeyStatus.Map["blackout"] = RegisterSingleHotkey(settings.HotkeyBlackout, HOTKEY_BLACKOUT, "黑屏");
+        HotkeyStatus.Map["dock"] = RegisterSingleHotkey(settings.HotkeyDock, HOTKEY_DOCK, "Dock 開關");
+        HotkeyStatus.Map["focus"] = RegisterSingleHotkey(settings.HotkeyFocus, HOTKEY_FOCUS, "專注模式");
+        UpdateHintLabel();
     }
 
-    private void RegisterSingleHotkey(string text, int id)
+    private bool RegisterSingleHotkey(string text, int id, string name)
     {
         try
         {
             uint mod, vk;
-            if (HotkeyHelper.TryParse(text, out mod, out vk))
+            if (!HotkeyHelper.TryParse(text, out mod, out vk))
             {
-                HotkeyHelper.RegisterHotKey(this.Handle, id, mod, vk);
+                ErrorLog.Stage("快捷鍵解析失敗：" + name + " [" + text + "]");
+                return false;
             }
+            bool ok = HotkeyHelper.RegisterHotKey(this.Handle, id, mod, vk);
+            if (!ok)
+            {
+                int err = System.Runtime.InteropServices.Marshal.GetLastWin32Error();
+                ErrorLog.Stage("快捷鍵註冊失敗：" + name + " [" + text + "] Win32Error=" + err + "（可能被其他程式占用）");
+            }
+            return ok;
         }
-        catch
+        catch (Exception ex)
         {
+            ErrorLog.Write("快捷鍵註冊例外：" + name, ex);
+            return false;
         }
+    }
+
+    private void ShowFeedback(string msg)
+    {
+        try { trayIcon.ShowBalloonTip(1500, "DeskConsole", msg, ToolTipIcon.Info); } catch { }
+        ErrorLog.Stage(msg);
     }
 
     protected override void WndProc(ref Message m)
@@ -1808,8 +2193,7 @@ public class MainForm : Form
         {
             int id = m.WParam.ToInt32();
             if (id == HOTKEY_SUMMON) ToggleConsole();
-            else if (id == HOTKEY_BLACKOUT) Blackout.Toggle(settings);
-            else if (id == HOTKEY_MUTE) audioPanel.ToggleMasterMute();
+            else if (id == HOTKEY_BLACKOUT) { Blackout.Toggle(settings); ShowFeedback(Blackout.IsActive ? "黑屏已開啟" : "黑屏已關閉"); }
             else if (id == HOTKEY_DOCK) ToggleDock();
             else if (id == HOTKEY_FOCUS) ToggleFocus();
         }
@@ -1834,6 +2218,20 @@ public class MainForm : Form
                 t.Start();
             }
             else if (arg == "--settings") OpenSettings();
+            else if (arg.StartsWith("--settings="))
+            {
+                int n2 = 0;
+                int.TryParse(arg.Substring(11), out n2);
+                OpenSettings(n2);
+            }
+            else if (arg.StartsWith("--dock="))
+            {
+                string edge = arg.Substring(7);
+                if (edge.Length > 0)
+                    settings.DockEdge = char.ToUpperInvariant(edge[0]) + edge.Substring(1).ToLowerInvariant();
+                settings.DockVisible = true;
+                if (dockForm != null) { dockForm.ApplySettings(); dockForm.Show(); dockForm.BringToFront(); }
+            }
         }
         catch { }
     }
@@ -1927,16 +2325,32 @@ public class MainForm : Form
     private void ToggleDock()
     {
         settings.DockVisible = !settings.DockVisible;
-        if (dockForm == null) return;
-        if (settings.DockVisible)
+        if (dockForm != null)
         {
-            try { dockForm.Show(); } catch { }
-        }
-        else
-        {
-            try { dockForm.Hide(); } catch { }
+            if (settings.DockVisible)
+            {
+                try
+                {
+                    dockForm.ApplySettings();
+                    dockForm.Show();
+                    dockForm.BringToFront(); // 明確呼叫時先拉到前面確保看得見，之後回到設定層級
+                    if (!settings.DockTopmost)
+                    {
+                        Timer t = new Timer();
+                        t.Interval = 2000;
+                        t.Tick += delegate { t.Stop(); t.Dispose(); try { if (dockForm != null && dockForm.Visible) NativeMethods.SendToBottom(dockForm); } catch { } };
+                        t.Start();
+                    }
+                }
+                catch { }
+            }
+            else
+            {
+                try { dockForm.Hide(); } catch { }
+            }
         }
         settings.Save();
+        ShowFeedback(settings.DockVisible ? "Dock 已顯示（" + settings.DockEdge + "）" : "Dock 已隱藏");
     }
 
     private void OnBtnBlackout(object sender, EventArgs e)
@@ -1959,16 +2373,18 @@ public class MainForm : Form
         OpenSettings();
     }
 
-    private void OnBtnRefreshAudio(object sender, EventArgs e)
-    {
-        try { audioPanel.RefreshMixer(); } catch { }
-    }
 
     private void OpenSettings()
+    {
+        OpenSettings(-1);
+    }
+
+    private void OpenSettings(int tabIndex)
     {
         try
         {
             SettingsForm sf = new SettingsForm(settings, new Action(OnSettingsSaved));
+            if (tabIndex >= 0) sf.SelectTab(tabIndex);
             sf.ShowDialog(this);
         }
         catch
@@ -1998,7 +2414,7 @@ public class MainForm : Form
         if (lblDate != null) lblDate.Text = now.ToString("yyyy/MM/dd dddd");
 
         double cpu = 0.0;
-        NativeMethods.TryGetCpuPercent(ref prevIdle, ref prevKernel, ref prevUser, out cpu);
+        try { cpu = cpuMonitor.Sample(); } catch { cpu = lastCpu; }
 
         double ramPct = 0.0, ramUsed = 0.0, ramTotal = 0.0;
         NativeMethods.TryGetMemory(out ramPct, out ramUsed, out ramTotal);
@@ -2172,10 +2588,12 @@ public class MainForm : Form
         if (focusActive)
         {
             ExitFocus();
+            ShowFeedback("專注模式已結束");
         }
         else
         {
             EnterFocus();
+            ShowFeedback("專注模式已開始");
         }
     }
 
@@ -2186,7 +2604,6 @@ public class MainForm : Form
         focusAlerted = false;
         dockWasVisible = false;
         blackoutWasActiveByFocus = false;
-        priorMute.Clear();
 
         if (settings.FocusBlackout && !Blackout.IsActive)
         {
@@ -2194,63 +2611,6 @@ public class MainForm : Form
             {
                 Blackout.ShowForFocus(settings);
                 blackoutWasActiveByFocus = true;
-            }
-            catch
-            {
-            }
-        }
-
-        if (settings.FocusMuteOthers)
-        {
-            try
-            {
-                List<AudioApi.SessionInfo> sessions = AudioApi.GetSessions();
-                if (sessions != null)
-                {
-                    for (int i = 0; i < sessions.Count; i++)
-                    {
-                        AudioApi.SessionInfo sess = sessions[i];
-                        if (sess.IsSystemSounds) continue;
-
-                        bool whitelisted = false;
-                        if (sess.Name != null)
-                        {
-                            string cleanName = sess.Name;
-                            if (cleanName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-                            {
-                                cleanName = cleanName.Substring(0, cleanName.Length - 4);
-                            }
-
-                            for (int w = 0; w < settings.FocusWhitelist.Count; w++)
-                            {
-                                string wl = settings.FocusWhitelist[w];
-                                if (string.Equals(wl, sess.Name, StringComparison.OrdinalIgnoreCase) ||
-                                    string.Equals(wl, cleanName, StringComparison.OrdinalIgnoreCase))
-                                {
-                                    whitelisted = true;
-                                    break;
-                                }
-                            }
-                        }
-
-                        if (!whitelisted && sess.Volume != null)
-                        {
-                            string key = sess.ProcessId.ToString() + "|" + sess.Name;
-                            bool curMute = false;
-                            try { sess.Volume.GetMute(out curMute); } catch { }
-                            priorMute[key] = curMute;
-
-                            try
-                            {
-                                Guid g = Guid.Empty;
-                                sess.Volume.SetMute(true, ref g);
-                            }
-                            catch
-                            {
-                            }
-                        }
-                    }
-                }
             }
             catch
             {
@@ -2294,38 +2654,6 @@ public class MainForm : Form
     {
         focusActive = false;
 
-        if (settings.FocusMuteOthers && priorMute.Count > 0)
-        {
-            try
-            {
-                List<AudioApi.SessionInfo> sessions = AudioApi.GetSessions();
-                if (sessions != null)
-                {
-                    for (int i = 0; i < sessions.Count; i++)
-                    {
-                        AudioApi.SessionInfo sess = sessions[i];
-                        string key = sess.ProcessId.ToString() + "|" + sess.Name;
-                        if (priorMute.ContainsKey(key))
-                        {
-                            bool originalMute = priorMute[key];
-                            try
-                            {
-                                Guid g = Guid.Empty;
-                                sess.Volume.SetMute(originalMute, ref g);
-                            }
-                            catch
-                            {
-                            }
-                        }
-                    }
-                }
-            }
-            catch
-            {
-            }
-            priorMute.Clear();
-        }
-
         if (blackoutWasActiveByFocus)
         {
             try
@@ -2343,7 +2671,7 @@ public class MainForm : Form
             try
             {
                 dockForm.Show();
-                NativeMethods.SendToBottom(dockForm);
+                if (!settings.DockTopmost) NativeMethods.SendToBottom(dockForm);
             }
             catch
             {
@@ -2456,926 +2784,6 @@ public class MainForm : Form
         }
     }
 }
-
-[ComImport]
-    [Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
-    internal class MMDeviceEnumeratorComObject
-    {
-    }
-
-    [ComImport]
-    [Guid("A95664D2-9614-4F35-A746-DE8DB63617E6")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    internal interface IMMDeviceEnumerator
-    {
-        [PreserveSig]
-        int EnumAudioEndpoints(int dataFlow, int stateMask, out IntPtr ppDevices);
-
-        [PreserveSig]
-        int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppEndpoint);
-
-        [PreserveSig]
-        int GetDevice(string pwstrId, out IMMDevice ppDevice);
-
-        [PreserveSig]
-        int RegisterEndpointNotificationCallback(IntPtr pClient);
-
-        [PreserveSig]
-        int UnregisterEndpointNotificationCallback(IntPtr pClient);
-    }
-
-    [ComImport]
-    [Guid("D666063F-1587-4E43-81F1-B948E807363F")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    internal interface IMMDevice
-    {
-        [PreserveSig]
-        int Activate(ref Guid iid, int clsCtx, IntPtr activationParams, [MarshalAs(UnmanagedType.IUnknown)] out object iface);
-
-        [PreserveSig]
-        int OpenPropertyStore(int stgmAccess, out IntPtr ppProperties);
-
-        [PreserveSig]
-        int GetId([MarshalAs(UnmanagedType.LPWStr)] out string ppstrId);
-
-        [PreserveSig]
-        int GetState(out int pdwState);
-    }
-
-    [ComImport]
-    [Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    internal interface IAudioSessionManager2
-    {
-        [PreserveSig]
-        int GetAudioSessionControl(ref Guid AudioSessionGuid, int StreamFlags, out IAudioSessionControl SessionControl);
-
-        [PreserveSig]
-        int GetSimpleAudioVolume(ref Guid AudioSessionGuid, int StreamFlags, out ISimpleAudioVolume AudioVolume);
-
-        [PreserveSig]
-        int GetSessionEnumerator(out IAudioSessionEnumerator SessionEnum);
-
-        [PreserveSig]
-        int RegisterSessionNotification(IntPtr SessionNotification);
-
-        [PreserveSig]
-        int UnregisterSessionNotification(IntPtr SessionNotification);
-
-        [PreserveSig]
-        int RegisterDuckNotification(string pszSessionId, IntPtr duckNotification);
-
-        [PreserveSig]
-        int UnregisterDuckNotification(IntPtr duckNotification);
-    }
-
-    [ComImport]
-    [Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    internal interface IAudioSessionEnumerator
-    {
-        [PreserveSig]
-        int GetCount(out int SessionCount);
-
-        [PreserveSig]
-        int GetSession(int SessionIndex, out IAudioSessionControl Session);
-    }
-
-    [ComImport]
-    [Guid("F4B1A599-7266-4319-A8CA-E70ACB11E8CD")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    internal interface IAudioSessionControl
-    {
-        [PreserveSig]
-        int GetState(out int pRetVal);
-
-        [PreserveSig]
-        int GetDisplayName([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
-
-        [PreserveSig]
-        int SetDisplayName([MarshalAs(UnmanagedType.LPWStr)] string Value, ref Guid EventContext);
-
-        [PreserveSig]
-        int GetIconPath([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
-
-        [PreserveSig]
-        int SetIconPath([MarshalAs(UnmanagedType.LPWStr)] string Value, ref Guid EventContext);
-
-        [PreserveSig]
-        int GetGroupingParam(out Guid pRetVal);
-
-        [PreserveSig]
-        int SetGroupingParam(ref Guid Override, ref Guid EventContext);
-
-        [PreserveSig]
-        int RegisterAudioSessionNotification(IntPtr NewNotification);
-
-        [PreserveSig]
-        int UnregisterAudioSessionNotification(IntPtr NewNotification);
-    }
-
-    [ComImport]
-    [Guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    internal interface IAudioSessionControl2 : IAudioSessionControl
-    {
-        [PreserveSig]
-        int GetSessionIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
-
-        [PreserveSig]
-        int GetSessionInstanceIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
-
-        [PreserveSig]
-        int GetProcessId(out uint pRetVal);
-
-        [PreserveSig]
-        int IsSystemSoundsSession();
-
-        [PreserveSig]
-        int SetDuckingPreference([MarshalAs(UnmanagedType.Bool)] bool optOut);
-    }
-
-    [ComImport]
-    [Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    internal interface ISimpleAudioVolume
-    {
-        [PreserveSig]
-        int SetMasterVolume(float fLevel, ref Guid EventContext);
-
-        [PreserveSig]
-        int GetMasterVolume(out float pfLevel);
-
-        [PreserveSig]
-        int SetMute(bool bMute, ref Guid EventContext);
-
-        [PreserveSig]
-        int GetMute(out bool pbMute);
-    }
-
-    [ComImport]
-    [Guid("5CDF2C82-841E-4546-9722-0CF74078229A")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    internal interface IAudioEndpointVolume
-    {
-        [PreserveSig]
-        int RegisterControlChangeNotify(IntPtr pNotify);
-
-        [PreserveSig]
-        int UnregisterControlChangeNotify(IntPtr pNotify);
-
-        [PreserveSig]
-        int GetChannelCount(out uint pnChannelCount);
-
-        [PreserveSig]
-        int SetMasterVolumeLevel(float fLevelDB, ref Guid pguidEventContext);
-
-        [PreserveSig]
-        int SetMasterVolumeLevelScalar(float fLevel, ref Guid pguidEventContext);
-
-        [PreserveSig]
-        int GetMasterVolumeLevel(out float pfLevelDB);
-
-        [PreserveSig]
-        int GetMasterVolumeLevelScalar(out float pfLevel);
-
-        [PreserveSig]
-        int SetChannelVolumeLevel(uint nChannel, float fLevelDB, ref Guid pguidEventContext);
-
-        [PreserveSig]
-        int SetChannelVolumeLevelScalar(uint nChannel, float fLevel, ref Guid pguidEventContext);
-
-        [PreserveSig]
-        int GetChannelVolumeLevel(uint nChannel, out float pfLevelDB);
-
-        [PreserveSig]
-        int GetChannelVolumeLevelScalar(uint nChannel, out float pfLevel);
-
-        [PreserveSig]
-        int SetMute(bool bMute, ref Guid pguidEventContext);
-
-        [PreserveSig]
-        int GetMute(out bool pbMute);
-
-        [PreserveSig]
-        int GetVolumeStepInfo(out uint pnStep, out uint pnStepCount);
-
-        [PreserveSig]
-        int VolumeStepUp(ref Guid pguidEventContext);
-
-        [PreserveSig]
-        int VolumeStepDown(ref Guid pguidEventContext);
-
-        [PreserveSig]
-        int GetVolumeState(out uint state);
-
-        [PreserveSig]
-        int QueryHardwareSupport(out uint pdwHardwareSupportMask);
-
-        [PreserveSig]
-        int GetVolumeRange(out float pfMinDB, out float pfMaxDB, out float pfMaxDBDelta);
-    }
-
-    internal static class AudioApi
-    {
-        public static IAudioEndpointVolume GetEndpointVolume()
-        {
-            try
-            {
-                IMMDeviceEnumerator enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
-                IMMDevice endpoint = null;
-                try
-                {
-                    int hr = enumerator.GetDefaultAudioEndpoint(0, 1, out endpoint);
-                    if (hr != 0 || endpoint == null)
-                    {
-                        return null;
-                    }
-
-                    Guid iid = typeof(IAudioEndpointVolume).GUID;
-                    object obj;
-                    hr = endpoint.Activate(ref iid, 23, IntPtr.Zero, out obj);
-                    if (hr != 0 || obj == null)
-                    {
-                        return null;
-                    }
-
-                    return (IAudioEndpointVolume)obj;
-                }
-                finally
-                {
-                    if (endpoint != null)
-                    {
-                        Marshal.ReleaseComObject(endpoint);
-                    }
-                    Marshal.ReleaseComObject(enumerator);
-                }
-            }
-            catch
-            {
-                return null;
-            }
-        }
-
-        public class SessionInfo
-        {
-            public string Name;
-            public uint ProcessId;
-            public ISimpleAudioVolume Volume;
-            public float Level;
-            public bool Muted;
-            public bool IsSystemSounds;
-        }
-
-        public static string LastStatus = string.Empty;
-
-        public static List<SessionInfo> GetSessions()
-        {
-            var resultList = new List<SessionInfo>();
-            IMMDeviceEnumerator enumerator = null;
-            IMMDevice device = null;
-            IAudioSessionManager2 manager = null;
-            IAudioSessionEnumerator sessionEnum = null;
-            int hr = 0;
-
-            try
-            {
-                var enumeratorObj = new MMDeviceEnumeratorComObject();
-                enumerator = enumeratorObj as IMMDeviceEnumerator;
-                if (enumerator == null)
-                {
-                    LastStatus = "失敗階段：建立 IMMDeviceEnumerator 失敗";
-                    return resultList;
-                }
-
-                hr = enumerator.GetDefaultAudioEndpoint(0, 1, out device);
-                if (hr != 0 || device == null)
-                {
-                    LastStatus = "失敗階段：GetDefaultAudioEndpoint hr=0x" + hr.ToString("X");
-                    return resultList;
-                }
-
-                var iidManager = typeof(IAudioSessionManager2).GUID;
-                object activateObj = null;
-                hr = device.Activate(ref iidManager, 23, IntPtr.Zero, out activateObj);
-                if (hr != 0 || activateObj == null)
-                {
-                    LastStatus = "失敗階段：Activate IAudioSessionManager2 hr=0x" + hr.ToString("X");
-                    return resultList;
-                }
-
-                manager = activateObj as IAudioSessionManager2;
-                if (manager == null)
-                {
-                    LastStatus = "失敗階段：轉型 IAudioSessionManager2 失敗";
-                    return resultList;
-                }
-
-                hr = manager.GetSessionEnumerator(out sessionEnum);
-                if (hr != 0 || sessionEnum == null)
-                {
-                    LastStatus = "失敗階段：GetSessionEnumerator hr=0x" + hr.ToString("X");
-                    return resultList;
-                }
-
-                int count = 0;
-                hr = sessionEnum.GetCount(out count);
-                if (hr != 0)
-                {
-                    LastStatus = "失敗階段：GetCount hr=0x" + hr.ToString("X");
-                    return resultList;
-                }
-
-                int errorCount = 0;
-                for (int i = 0; i < count; i++)
-                {
-                    IAudioSessionControl ctrl = null;
-                    IAudioSessionControl2 ctrl2 = null;
-                    ISimpleAudioVolume simpleVol = null;
-                    try
-                    {
-                        hr = sessionEnum.GetSession(i, out ctrl);
-                        if (hr != 0 || ctrl == null)
-                        {
-                            errorCount++;
-                            continue;
-                        }
-
-                        ctrl2 = ctrl as IAudioSessionControl2;
-                        simpleVol = ctrl as ISimpleAudioVolume;
-                        if (simpleVol == null)
-                        {
-                            Marshal.ReleaseComObject(ctrl);
-                            errorCount++;
-                            continue;
-                        }
-
-                        uint pid = 0;
-                        if (ctrl2 != null)
-                        {
-                            ctrl2.GetProcessId(out pid);
-                        }
-
-                        bool isSysSounds = false;
-                        if (ctrl2 != null)
-                        {
-                            if (ctrl2.IsSystemSoundsSession() == 0)
-                            {
-                                isSysSounds = true;
-                            }
-                        }
-
-                        string sessionName = string.Empty;
-                        string dispName = null;
-                        if (ctrl.GetDisplayName(out dispName) == 0 && !string.IsNullOrEmpty(dispName))
-                        {
-                            sessionName = dispName;
-                        }
-
-                        if (string.IsNullOrEmpty(sessionName))
-                        {
-                            if (isSysSounds)
-                            {
-                                sessionName = "系統音效";
-                            }
-                            else if (pid != 0)
-                            {
-                                try
-                                {
-                                    var proc = Process.GetProcessById((int)pid);
-                                    if (proc != null && !string.IsNullOrEmpty(proc.MainWindowTitle))
-                                    {
-                                        sessionName = proc.MainWindowTitle;
-                                    }
-                                    else if (proc != null && !string.IsNullOrEmpty(proc.ProcessName))
-                                    {
-                                        sessionName = proc.ProcessName;
-                                    }
-                                }
-                                catch (Exception)
-                                {
-                                }
-
-                                if (string.IsNullOrEmpty(sessionName))
-                                {
-                                    sessionName = "程序 PID " + pid;
-                                }
-                            }
-                            else
-                            {
-                                sessionName = "未知音訊工作階段";
-                            }
-                        }
-
-                        float level = 0f;
-                        simpleVol.GetMasterVolume(out level);
-
-                        bool muted = false;
-                        simpleVol.GetMute(out muted);
-
-                        var info = new SessionInfo();
-                        info.Name = sessionName;
-                        info.ProcessId = pid;
-                        info.Volume = simpleVol;
-                        info.Level = level;
-                        info.Muted = muted;
-                        info.IsSystemSounds = isSysSounds;
-
-                        resultList.Add(info);
-                    }
-                    catch (Exception)
-                    {
-                        errorCount++;
-                        if (simpleVol != null)
-                        {
-                            try { Marshal.ReleaseComObject(simpleVol); } catch (Exception) { }
-                        }
-                        if (ctrl != null)
-                        {
-                            try { Marshal.ReleaseComObject(ctrl); } catch (Exception) { }
-                        }
-                    }
-                }
-
-                LastStatus = "音訊工作階段：" + resultList.Count + " 個";
-                if (errorCount > 0)
-                {
-                    LastStatus = LastStatus + " (略過錯誤：" + errorCount + ")";
-                }
-            }
-            catch (Exception ex)
-            {
-                LastStatus = "失敗階段：例外狀況 " + ex.Message;
-            }
-            finally
-            {
-                if (sessionEnum != null) { try { Marshal.ReleaseComObject(sessionEnum); } catch (Exception) { } }
-                if (manager != null) { try { Marshal.ReleaseComObject(manager); } catch (Exception) { } }
-                if (device != null) { try { Marshal.ReleaseComObject(device); } catch (Exception) { } }
-                if (enumerator != null) { try { Marshal.ReleaseComObject(enumerator); } catch (Exception) { } }
-            }
-
-            return resultList;
-        }
-
-        private static bool GetEndpointVolume(out IAudioEndpointVolume endpointVol)
-        {
-            endpointVol = null;
-            IMMDeviceEnumerator enumerator = null;
-            IMMDevice device = null;
-            try
-            {
-                enumerator = new MMDeviceEnumeratorComObject() as IMMDeviceEnumerator;
-                if (enumerator == null) return false;
-
-                if (enumerator.GetDefaultAudioEndpoint(0, 1, out device) != 0 || device == null) return false;
-
-                var iid = typeof(IAudioEndpointVolume).GUID;
-                object obj = null;
-                if (device.Activate(ref iid, 23, IntPtr.Zero, out obj) != 0 || obj == null) return false;
-
-                endpointVol = obj as IAudioEndpointVolume;
-                return endpointVol != null;
-            }
-            catch (Exception)
-            {
-                return false;
-            }
-            finally
-            {
-                if (device != null) { try { Marshal.ReleaseComObject(device); } catch (Exception) { } }
-                if (enumerator != null) { try { Marshal.ReleaseComObject(enumerator); } catch (Exception) { } }
-            }
-        }
-    }
-
-    public class AudioMixerPanel : UserControl
-    {
-        private Panel topPanel;
-        private Label lblMasterTitle;
-        private TrackBar tbMaster;
-        private Label lblMasterVal;
-        private CheckBox chkMasterMute;
-        private Button btnRefresh;
-        private Panel scrollPanel;
-        private Label lblError;
-        private Label lblStatus;
-        private System.Windows.Forms.Timer timerRefresh;
-
-        private bool updating;
-        private bool userInteracting;
-        private List<AudioApi.SessionInfo> currentSessions;
-
-        public AudioMixerPanel()
-        {
-            this.BackColor = Color.FromArgb(30, 30, 34);
-            this.ForeColor = Color.FromArgb(220, 220, 225);
-            this.currentSessions = new List<AudioApi.SessionInfo>();
-
-            this.topPanel = new Panel();
-            this.topPanel.Dock = DockStyle.Top;
-            this.topPanel.Height = 45;
-            this.topPanel.BackColor = Theme.Card;
-
-            this.lblMasterTitle = new Label();
-            this.lblMasterTitle.Text = "主音量";
-            this.lblMasterTitle.ForeColor = Color.FromArgb(220, 220, 225);
-            this.lblMasterTitle.Location = new Point(10, 12);
-            this.lblMasterTitle.Size = new Size(55, 20);
-
-            this.tbMaster = new TrackBar();
-            this.tbMaster.Location = new Point(70, 8);
-            this.tbMaster.Size = new Size(165, 30);
-            this.tbMaster.Minimum = 0;
-            this.tbMaster.Maximum = 100;
-            this.tbMaster.TickStyle = TickStyle.None;
-            this.tbMaster.MouseDown += new MouseEventHandler(OnTrackBarMouseDown);
-            this.tbMaster.MouseUp += new MouseEventHandler(OnTrackBarMouseUp);
-            this.tbMaster.Scroll += new EventHandler(OnMasterScroll);
-
-            this.lblMasterVal = new Label();
-            this.lblMasterVal.Text = "0%";
-            this.lblMasterVal.ForeColor = Color.FromArgb(220, 220, 225);
-            this.lblMasterVal.Location = new Point(240, 12);
-            this.lblMasterVal.Size = new Size(40, 20);
-
-            this.chkMasterMute = new CheckBox();
-            this.chkMasterMute.Text = "靜音";
-            this.chkMasterMute.ForeColor = Color.FromArgb(220, 220, 225);
-            this.chkMasterMute.Location = new Point(285, 11);
-            this.chkMasterMute.Size = new Size(60, 22);
-            this.chkMasterMute.MouseDown += new MouseEventHandler(OnMuteMouseDown);
-            this.chkMasterMute.MouseUp += new MouseEventHandler(OnMuteMouseUp);
-            this.chkMasterMute.CheckedChanged += new EventHandler(OnMasterMuteChanged);
-
-            this.btnRefresh = new Button();
-            this.btnRefresh.Text = "重新整理";
-            this.btnRefresh.ForeColor = Color.FromArgb(220, 220, 225);
-            this.btnRefresh.BackColor = Color.FromArgb(50, 50, 60);
-            this.btnRefresh.FlatStyle = FlatStyle.Flat;
-            this.btnRefresh.Location = new Point(390, 9);
-            this.btnRefresh.Size = new Size(75, 26);
-            this.btnRefresh.Click += new EventHandler(OnRefreshClick);
-
-            this.topPanel.Controls.Add(this.lblMasterTitle);
-            this.topPanel.Controls.Add(this.tbMaster);
-            this.topPanel.Controls.Add(this.lblMasterVal);
-            this.topPanel.Controls.Add(this.chkMasterMute);
-            // 重新整理按鈕在音控台頁面標題列
-
-            this.scrollPanel = new Panel();
-            this.scrollPanel.Dock = DockStyle.Fill;
-            this.scrollPanel.AutoScroll = true;
-            this.scrollPanel.BackColor = Theme.Bg;
-
-            this.lblError = new Label();
-            this.lblError.Text = "無法取得音訊裝置（此功能需在 Windows 上執行）";
-            this.lblError.ForeColor = Color.FromArgb(200, 100, 100);
-            this.lblError.Location = new Point(20, 20);
-            this.lblError.Size = new Size(400, 30);
-            this.lblError.Visible = false;
-
-            this.scrollPanel.Controls.Add(this.lblError);
-
-            this.lblStatus = new Label();
-            this.lblStatus.Text = "";
-            this.lblStatus.ForeColor = Theme.TextSub;
-            this.lblStatus.Font = Theme.F(8.5f, false);
-            this.lblStatus.Dock = DockStyle.Bottom;
-            this.lblStatus.Height = 20;
-            this.Controls.Add(this.lblStatus);
-
-            this.Controls.Add(this.scrollPanel);
-            this.Controls.Add(this.topPanel);
-
-            this.timerRefresh = new System.Windows.Forms.Timer();
-            this.timerRefresh.Interval = 4000;
-            this.timerRefresh.Tick += new EventHandler(OnTimerTick);
-            // 音訊 COM 延遲到音控台頁面首次開啟才初始化，避免啟動時原生層崩潰拖垮整個程式
-        }
-
-        private bool audioStarted = false;
-
-        public void EnsureStarted()
-        {
-            if (audioStarted) return;
-            audioStarted = true;
-            try { this.timerRefresh.Start(); } catch { }
-            try { RefreshMixer(); }
-            catch (Exception ex) { ErrorLog.Write("音控台首次初始化失敗", ex); }
-        }
-
-        private void OnTrackBarMouseDown(object sender, MouseEventArgs e)
-        {
-            this.userInteracting = true;
-        }
-
-        private void OnTrackBarMouseUp(object sender, MouseEventArgs e)
-        {
-            this.userInteracting = false;
-        }
-
-        private void OnMuteMouseDown(object sender, MouseEventArgs e)
-        {
-            this.userInteracting = true;
-        }
-
-        private void OnMuteMouseUp(object sender, MouseEventArgs e)
-        {
-            this.userInteracting = false;
-        }
-
-        private void OnRefreshClick(object sender, EventArgs e)
-        {
-            RefreshMixer();
-        }
-
-        private void OnTimerTick(object sender, EventArgs e)
-        {
-            if (!this.userInteracting)
-            {
-                RefreshMixer();
-            }
-        }
-
-        private void OnMasterScroll(object sender, EventArgs e)
-        {
-            if (this.updating)
-            {
-                return;
-            }
-
-            try
-            {
-                float scalar = (float)this.tbMaster.Value / 100f;
-                this.lblMasterVal.Text = this.tbMaster.Value.ToString() + "%";
-                IAudioEndpointVolume endpoint = AudioApi.GetEndpointVolume();
-                if (endpoint != null)
-                {
-                    Guid guid = Guid.Empty;
-                    endpoint.SetMasterVolumeLevelScalar(scalar, ref guid);
-                    Marshal.ReleaseComObject(endpoint);
-                }
-            }
-            catch
-            {
-            }
-        }
-
-        private void OnMasterMuteChanged(object sender, EventArgs e)
-        {
-            if (this.updating)
-            {
-                return;
-            }
-
-            try
-            {
-                bool muted = this.chkMasterMute.Checked;
-                IAudioEndpointVolume endpoint = AudioApi.GetEndpointVolume();
-                if (endpoint != null)
-                {
-                    Guid guid = Guid.Empty;
-                    endpoint.SetMute(muted, ref guid);
-                    Marshal.ReleaseComObject(endpoint);
-                }
-            }
-            catch
-            {
-            }
-        }
-
-        public void ToggleMasterMute()
-        {
-            try
-            {
-                IAudioEndpointVolume endpoint = AudioApi.GetEndpointVolume();
-                if (endpoint != null)
-                {
-                    bool muted = false;
-                    endpoint.GetMute(out muted);
-                    Guid guid = Guid.Empty;
-                    endpoint.SetMute(!muted, ref guid);
-                    Marshal.ReleaseComObject(endpoint);
-                }
-                RefreshMixer();
-            }
-            catch
-            {
-            }
-        }
-
-        public void RefreshMixer()
-        {
-            if (this.userInteracting)
-            {
-                return;
-            }
-
-            this.updating = true;
-            try
-            {
-                IAudioEndpointVolume endpoint = AudioApi.GetEndpointVolume();
-                if (endpoint == null)
-                {
-                    this.lblError.Visible = true;
-                    try { AudioApi.GetSessions(); } catch { }
-                    if (this.lblStatus != null) this.lblStatus.Text = "主音量取得失敗；" + AudioApi.LastStatus;
-                    this.tbMaster.Enabled = false;
-                    this.chkMasterMute.Enabled = false;
-                    this.updating = false;
-                    return;
-                }
-
-                this.lblError.Visible = false;
-                this.tbMaster.Enabled = true;
-                this.chkMasterMute.Enabled = true;
-
-                float masterLevel = 0f;
-                endpoint.GetMasterVolumeLevelScalar(out masterLevel);
-                bool masterMute = false;
-                endpoint.GetMute(out masterMute);
-                Marshal.ReleaseComObject(endpoint);
-
-                int masterVal = (int)(masterLevel * 100f + 0.5f);
-                if (masterVal < 0) masterVal = 0;
-                if (masterVal > 100) masterVal = 100;
-
-                this.tbMaster.Value = masterVal;
-                this.lblMasterVal.Text = masterVal.ToString() + "%";
-                this.chkMasterMute.Checked = masterMute;
-
-                List<AudioApi.SessionInfo> newSessions = AudioApi.GetSessions();
-                if (this.lblStatus != null) this.lblStatus.Text = AudioApi.LastStatus;
-                this.currentSessions = newSessions;
-                RebuildSessionRows();
-            }
-            catch
-            {
-            }
-            finally
-            {
-                this.updating = false;
-            }
-        }
-
-        private void RebuildSessionRows()
-        {
-            List<Control> toRemove = new List<Control>();
-            foreach (Control c in this.scrollPanel.Controls)
-            {
-                if (c != this.lblError)
-                {
-                    toRemove.Add(c);
-                }
-            }
-
-            for (int i = 0; i < toRemove.Count; i++)
-            {
-                this.scrollPanel.Controls.Remove(toRemove[i]);
-                toRemove[i].Dispose();
-            }
-
-            int y = 10;
-            for (int i = 0; i < this.currentSessions.Count; i++)
-            {
-                AudioApi.SessionInfo session = this.currentSessions[i];
-
-                Label lblName = new Label();
-                lblName.Text = session.Name;
-                lblName.ForeColor = Color.FromArgb(220, 220, 225);
-                lblName.Location = new Point(10, y + 4);
-                lblName.Size = new Size(105, 20);
-                lblName.AutoEllipsis = true;
-
-                TrackBar tb = new TrackBar();
-                tb.Location = new Point(118, y);
-                tb.Size = new Size(150, 30);
-                tb.Minimum = 0;
-                tb.Maximum = 100;
-                tb.TickStyle = TickStyle.None;
-                int sval = (int)(session.Level * 100f + 0.5f);
-                if (sval < 0) sval = 0;
-                if (sval > 100) sval = 100;
-                tb.Value = sval;
-                tb.Tag = session;
-                tb.MouseDown += new MouseEventHandler(OnTrackBarMouseDown);
-                tb.MouseUp += new MouseEventHandler(OnTrackBarMouseUp);
-                tb.Scroll += new EventHandler(OnSessionScroll);
-
-                Label lblVal = new Label();
-                lblVal.Text = sval.ToString() + "%";
-                lblVal.ForeColor = Color.FromArgb(220, 220, 225);
-                lblVal.Location = new Point(272, y + 4);
-                lblVal.Size = new Size(40, 20);
-                tb.Tag = session;
-
-                CheckBox chk = new CheckBox();
-                chk.Text = "靜音";
-                chk.ForeColor = Color.FromArgb(220, 220, 225);
-                chk.Location = new Point(318, y + 3);
-                chk.Size = new Size(60, 22);
-                chk.Checked = session.Muted;
-                chk.Tag = session;
-                chk.MouseDown += new MouseEventHandler(OnMuteMouseDown);
-                chk.MouseUp += new MouseEventHandler(OnMuteMouseUp);
-                chk.CheckedChanged += new EventHandler(OnSessionMuteChanged);
-
-                this.scrollPanel.Controls.Add(lblName);
-                this.scrollPanel.Controls.Add(tb);
-                this.scrollPanel.Controls.Add(lblVal);
-                this.scrollPanel.Controls.Add(chk);
-
-                y += 35;
-            }
-        }
-
-        private void OnSessionScroll(object sender, EventArgs e)
-        {
-            if (this.updating)
-            {
-                return;
-            }
-
-            TrackBar tb = sender as TrackBar;
-            if (tb == null)
-            {
-                return;
-            }
-
-            AudioApi.SessionInfo session = tb.Tag as AudioApi.SessionInfo;
-            if (session == null || session.Volume == null)
-            {
-                return;
-            }
-
-            try
-            {
-                float scalar = (float)tb.Value / 100f;
-                Guid guid = Guid.Empty;
-                session.Volume.SetMasterVolume(scalar, ref guid);
-
-                foreach (Control c in this.scrollPanel.Controls)
-                {
-                    if (c is Label && c.Location.X == 272)
-                    {
-                        Control potentialTb = this.scrollPanel.GetChildAtPoint(new Point(123, c.Location.Y - 4));
-                        if (potentialTb == tb)
-                        {
-                            c.Text = tb.Value.ToString() + "%";
-                            break;
-                        }
-                    }
-                }
-            }
-            catch
-            {
-            }
-        }
-
-        private void OnSessionMuteChanged(object sender, EventArgs e)
-        {
-            if (this.updating)
-            {
-                return;
-            }
-
-            CheckBox chk = sender as CheckBox;
-            if (chk == null)
-            {
-                return;
-            }
-
-            AudioApi.SessionInfo session = chk.Tag as AudioApi.SessionInfo;
-            if (session == null || session.Volume == null)
-            {
-                return;
-            }
-
-            try
-            {
-                bool muted = chk.Checked;
-                Guid guid = Guid.Empty;
-                session.Volume.SetMute(muted, ref guid);
-            }
-            catch
-            {
-            }
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-            {
-                if (this.timerRefresh != null)
-                {
-                    this.timerRefresh.Stop();
-                    this.timerRefresh.Dispose();
-                }
-            }
-            base.Dispose(disposing);
-        }
-    }
 
 internal static class BlackoutNative
     {
@@ -3750,403 +3158,1100 @@ internal static class BlackoutNative
     public class DockForm : Form
     {
         private Settings settings;
-        private Panel pnlContainer;
-        private Label lblEmpty;
+        private List<Button> iconButtons;
+        private Button addButton;
+        private Label emptyLabel;
         private ToolTip toolTip;
+        private Timer animTimer;
+        private Timer autoHideTimer;
+        private Timer dragHoverTimer;
+
+        private bool isMagnifying;
+        private Dictionary<Button, float> iconSizes;
+        private Dictionary<Button, float> targetSizes;
+        private Dictionary<Button, Point> iconBasePositions;
+        private Dictionary<Button, Point> iconTargetPositions;
+
+        private bool isHiddenByAutoHide;
+        private Rectangle visibleBounds;
+        private Rectangle hiddenBounds;
+
+        private Button draggedButton;
+        private Point dragStartPoint;
+        private bool isDragging;
+        private bool suppressNextClick;
+        private int originalDragIndex;
+
+        private const int Spacing = 8;
+        private const int PaddingSize = 10;
+        private const int SliverSize = 3;
 
         public DockForm(Settings s)
         {
-            settings = s;
-            StartPosition = FormStartPosition.Manual;
-            FormBorderStyle = FormBorderStyle.None;
-            Opacity = settings.Opacity;
-            BackColor = Color.FromArgb(30, 30, 34);
-            TopMost = false;
-            ShowInTaskbar = false;
-            AllowDrop = true;
+            this.settings = s;
+            this.iconButtons = new List<Button>();
+            this.iconSizes = new Dictionary<Button, float>();
+            this.targetSizes = new Dictionary<Button, float>();
+            this.iconBasePositions = new Dictionary<Button, Point>();
+            this.iconTargetPositions = new Dictionary<Button, Point>();
 
-            toolTip = new ToolTip();
+            try
+            {
+                this.FormBorderStyle = FormBorderStyle.None;
+                this.StartPosition = FormStartPosition.Manual;
+                this.ShowInTaskbar = false;
+                this.AllowDrop = true;
+                this.BackColor = Color.FromArgb(30, 30, 34);
+                this.DoubleBuffered = true;
 
-            pnlContainer = new Panel();
-            pnlContainer.Dock = DockStyle.Fill;
-            pnlContainer.AutoScroll = true;
-            pnlContainer.AllowDrop = true;
-            pnlContainer.DragEnter += OnPanelDragEnter;
-            pnlContainer.DragDrop += OnPanelDragDrop;
-            Controls.Add(pnlContainer);
+                this.toolTip = new ToolTip();
+                this.toolTip.AutoPopDelay = 10000;
+                this.toolTip.InitialDelay = 500;
+                this.toolTip.ReshowDelay = 100;
 
-            lblEmpty = new Label();
-            lblEmpty.Text = "拖放程式到這裡";
-            lblEmpty.ForeColor = Color.FromArgb(120, 120, 125);
-            lblEmpty.TextAlign = ContentAlignment.MiddleCenter;
-            lblEmpty.Dock = DockStyle.Fill;
-            lblEmpty.Enabled = false;
-            pnlContainer.Controls.Add(lblEmpty);
+                this.emptyLabel = new Label();
+                this.emptyLabel.Text = "拖放至此";
+                this.emptyLabel.ForeColor = Color.Gray;
+                this.emptyLabel.Font = new Font("Segoe UI", 9F, FontStyle.Regular);
+                this.emptyLabel.AutoSize = true;
+                this.emptyLabel.Enabled = false;
+                this.Controls.Add(this.emptyLabel);
 
-            AllowDrop = true;
-            DragEnter += OnPanelDragEnter;
-            DragDrop += OnPanelDragDrop;
+                this.addButton = new Button();
+                this.addButton.Text = "+";
+                this.addButton.FlatStyle = FlatStyle.Flat;
+                this.addButton.FlatAppearance.BorderSize = 0;
+                this.addButton.ForeColor = Color.White;
+                this.addButton.BackColor = Color.FromArgb(50, 50, 55);
+                this.addButton.Font = new Font("Segoe UI", 14F, FontStyle.Bold);
+                this.addButton.Cursor = Cursors.Hand;
+                this.addButton.Click += AddButton_Click;
+                this.Controls.Add(this.addButton);
 
-            RebuildUI();
-            ApplySettings();
+                this.animTimer = new Timer();
+                this.animTimer.Interval = 15;
+                this.animTimer.Tick += AnimTimer_Tick;
+                this.animTimer.Start();
 
-            Shown += OnDockShown;
+                this.autoHideTimer = new Timer();
+                this.autoHideTimer.Interval = 600;
+                this.autoHideTimer.Tick += AutoHideTimer_Tick;
+
+                this.dragHoverTimer = new Timer();
+                this.dragHoverTimer.Interval = 50;
+                this.dragHoverTimer.Tick += DragHoverTimer_Tick;
+
+                this.ApplySettings();
+            }
+            catch (Exception ex)
+            {
+                ErrorLog.Write("DockForm constructor error", ex);
+            }
         }
 
-        private void OnDockShown(object sender, EventArgs e)
+        protected override bool ShowWithoutActivation
         {
-            NativeMethods.SendToBottom(this);
+            get { return true; }
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle |= 0x08000000; // WS_EX_NOACTIVATE
+                return cp;
+            }
         }
 
         public void ApplySettings()
         {
-            Opacity = settings.Opacity;
-            RebuildUI();
-            Reposition();
-            NativeMethods.SendToBottom(this);
-        }
-
-        private void Reposition()
-        {
-            Rectangle wa = Screen.PrimaryScreen.WorkingArea;
-            int iconSize = 48;
-            int spacing = 6;
-            int count = 0;
-            if (settings.Groups != null)
+            try
             {
-                count = settings.Groups.Count + 1; // +1 for "+" button
-            }
-            else
-            {
-                count = 1;
-            }
+                if (this.settings == null) return;
 
-            int calcHeight = count * (iconSize + spacing) + 20;
-            if (calcHeight < 140)
-            {
-                calcHeight = 140;
-            }
-            if (calcHeight > wa.Height)
-            {
-                calcHeight = wa.Height;
-            }
+                this.Opacity = this.settings.DockOpacity;
+                this.TopMost = this.settings.DockTopmost;
+                this.isHiddenByAutoHide = false;
 
-            int width = 64;
-            int height = calcHeight;
-            int x = 0;
-            if (string.Compare(settings.DockSide, "right", StringComparison.OrdinalIgnoreCase) == 0)
-            {
-                x = wa.Right - width;
-            }
-            else
-            {
-                x = wa.Left;
-            }
-            int y = wa.Top + (wa.Height - height) / 2;
-
-            SetBounds(x, y, width, height);
-        }
-
-        private void RebuildUI()
-        {
-            pnlContainer.Controls.Clear();
-            pnlContainer.Controls.Add(lblEmpty);
-
-            bool hasGroups = settings.Groups != null && settings.Groups.Count > 0;
-            lblEmpty.Visible = !hasGroups;
-
-            int yPos = 10;
-            int iconSize = 48;
-            int spacing = 6;
-
-            if (hasGroups)
-            {
-                for (int i = 0; i < settings.Groups.Count; i++)
+                if (!this.TopMost)
                 {
-                    ShortcutGroup g = settings.Groups[i];
-                    Button btn = CreateGroupButton(g, i);
-                    btn.Location = new Point((64 - iconSize) / 2, yPos);
-                    pnlContainer.Controls.Add(btn);
-                    yPos += iconSize + spacing;
+                    NativeMethods.SendToBottom(this);
                 }
-            }
 
-            Button btnAdd = CreateAddButton();
-            btnAdd.Location = new Point((64 - iconSize) / 2, yPos);
-            pnlContainer.Controls.Add(btnAdd);
+                RebuildIcons();
+                UpdateLayoutAndPosition();
+            }
+            catch (Exception ex)
+            {
+                ErrorLog.Write("ApplySettings error", ex);
+            }
         }
 
-        private Button CreateGroupButton(ShortcutGroup group, int index)
+        private void RebuildIcons()
         {
-            Button btn = new Button();
-            btn.Size = new Size(48, 48);
-            btn.FlatStyle = FlatStyle.Flat;
-            btn.FlatAppearance.BorderSize = 0;
-            btn.BackColor = Color.FromArgb(45, 45, 48);
-            btn.Tag = group;
-
-            Image img = null;
-            if (group.Paths != null && group.Paths.Count > 0)
+            try
             {
-                try
+                foreach (Button btn in this.iconButtons)
                 {
-                    Icon ico = Icon.ExtractAssociatedIcon(group.Paths[0]);
-                    if (ico != null)
+                    this.Controls.Remove(btn);
+                    if (btn.Image != null)
                     {
-                        Bitmap bmp = new Bitmap(ico.ToBitmap(), new Size(32, 32));
-                        img = bmp;
+                        btn.Image.Dispose();
                     }
+                    btn.Dispose();
                 }
-                catch (Exception)
+                this.iconButtons.Clear();
+                this.iconSizes.Clear();
+                this.targetSizes.Clear();
+                this.iconBasePositions.Clear();
+                this.iconTargetPositions.Clear();
+
+                if (this.settings == null || this.settings.Groups == null) return;
+
+                for (int i = 0; i < this.settings.Groups.Count; i++)
                 {
+                    ShortcutGroup g = this.settings.Groups[i];
+                    Button btn = new Button();
+                    btn.FlatStyle = FlatStyle.Flat;
+                    btn.FlatAppearance.BorderSize = 0;
+                    btn.Cursor = Cursors.Hand;
+                    btn.Tag = g;
+                    btn.BackColor = Color.Transparent;
+
+                    Image img = ExtractGroupIcon(g);
+                    btn.Image = img;
+
+                    btn.MouseDown += IconBtn_MouseDown;
+                    btn.MouseMove += IconBtn_MouseMove;
+                    btn.MouseUp += IconBtn_MouseUp;
+                    btn.MouseUp += IconBtn_MouseUpContext;
+                    btn.Click += IconBtn_Click;
+                    btn.Paint += IconBtn_Paint;
+                    btn.AllowDrop = true;
+                    btn.DragEnter += delegate(object s2, DragEventArgs e2) { OnDragEnter(e2); };
+                    btn.DragDrop += delegate(object s2, DragEventArgs e2) { OnDragDrop(e2); };
+                    btn.MouseEnter += delegate { if (!this.settings.DockMagnify) btn.BackColor = Color.FromArgb(62, 62, 66); };
+                    btn.MouseLeave += delegate { btn.BackColor = Color.Transparent; };
+
+                    UpdateToolTip(btn, g);
+
+                    this.iconButtons.Add(btn);
+                    this.Controls.Add(btn);
+
+                    float baseSize = (float)this.settings.DockIconSize;
+                    this.iconSizes[btn] = baseSize;
+                    this.targetSizes[btn] = baseSize;
                 }
+
+                bool hasGroups = this.settings.Groups != null && this.settings.Groups.Count > 0;
+                this.emptyLabel.Visible = !hasGroups;
+                this.addButton.Visible = true;
+                this.addButton.BringToFront();
             }
-            if (img == null)
+            catch (Exception ex)
             {
-                try
-                {
-                    Bitmap bmp = new Bitmap(SystemIcons.Application.ToBitmap(), new Size(32, 32));
-                    img = bmp;
-                }
-                catch (Exception)
-                {
-                }
-            }
-            btn.Image = img;
-
-            if (group.Paths != null && group.Paths.Count > 1)
-            {
-                btn.Text = group.Paths.Count.ToString();
-                btn.TextAlign = ContentAlignment.BottomRight;
-                btn.Font = new Font("Arial", 8f, FontStyle.Bold);
-                btn.ForeColor = Color.White;
-            }
-
-            string tipText = group.Name;
-            if (group.Paths != null)
-            {
-                for (int j = 0; j < group.Paths.Count; j++)
-                {
-                    tipText += "\n" + Path.GetFileName(group.Paths[j]);
-                }
-            }
-            toolTip.SetToolTip(btn, tipText);
-
-            btn.MouseEnter += OnItemMouseEnter;
-            btn.MouseLeave += OnItemMouseLeave;
-            btn.Click += OnGroupButtonClick;
-            btn.MouseUp += OnGroupButtonMouseUp;
-
-            return btn;
-        }
-
-        private Button CreateAddButton()
-        {
-            Button btn = new Button();
-            btn.Size = new Size(48, 48);
-            btn.FlatStyle = FlatStyle.Flat;
-            btn.FlatAppearance.BorderSize = 0;
-            btn.BackColor = Color.FromArgb(45, 45, 48);
-            btn.Text = "+";
-            btn.Font = new Font("Arial", 18f, FontStyle.Regular);
-            btn.ForeColor = Color.FromArgb(180, 180, 185);
-            toolTip.SetToolTip(btn, "新增程式群組");
-
-            btn.MouseEnter += OnItemMouseEnter;
-            btn.MouseLeave += OnItemMouseLeave;
-            btn.Click += OnAddButtonClick;
-
-            return btn;
-        }
-
-        private void OnItemMouseEnter(object sender, EventArgs e)
-        {
-            Button b = sender as Button;
-            if (b != null)
-            {
-                b.BackColor = Color.FromArgb(62, 62, 66);
+                ErrorLog.Write("RebuildIcons error", ex);
             }
         }
 
-        private void OnItemMouseLeave(object sender, EventArgs e)
+        private Image ExtractGroupIcon(ShortcutGroup g)
         {
-            Button b = sender as Button;
-            if (b != null)
+            int size = this.settings != null ? this.settings.DockIconSize : 48;
+            if (g != null && g.Paths != null && g.Paths.Count > 0)
             {
-                b.BackColor = Color.FromArgb(45, 45, 48);
-            }
-        }
-
-        private void OnGroupButtonClick(object sender, EventArgs e)
-        {
-            // Left click or direct click: launch all
-            Button b = sender as Button;
-            if (b != null)
-            {
-                ShortcutGroup g = b.Tag as ShortcutGroup;
-                if (g != null)
+                foreach (string path in g.Paths)
                 {
-                    LaunchGroup(g);
-                }
-            }
-        }
-
-        private void OnGroupButtonMouseUp(object sender, MouseEventArgs e)
-        {
-            if (e.Button == MouseButtons.Right)
-            {
-                Button b = sender as Button;
-                if (b != null)
-                {
-                    ShortcutGroup g = b.Tag as ShortcutGroup;
-                    if (g != null)
+                    try
                     {
-                        ContextMenuStrip cms = new ContextMenuStrip();
-                        cms.Items.Add("開啟全部", null, delegate { LaunchGroup(g); });
-                        cms.Items.Add("編輯", null, delegate { EditGroup(g); });
-                        if (g.Paths != null && g.Paths.Count > 0)
+                        if (File.Exists(path))
                         {
-                            string firstPath = g.Paths[0];
-                            cms.Items.Add("開啟檔案位置", null, delegate { OpenFileLocation(firstPath); });
+                            Icon ico = Icon.ExtractAssociatedIcon(path);
+                            if (ico != null)
+                            {
+                                Bitmap bmp = new Bitmap(ico.ToBitmap(), new Size(size, size));
+                                ico.Dispose();
+                                return bmp;
+                            }
                         }
-                        cms.Items.Add("移除", null, delegate { RemoveGroup(g); });
-                        cms.Show(b, e.Location);
+                        else if (Directory.Exists(path))
+                        {
+                            Bitmap bmp = new Bitmap(SystemIcons.Application.ToBitmap(), new Size(size, size));
+                            return bmp;
+                        }
+                    }
+                    catch
+                    {
+                        // try next path
                     }
                 }
             }
+
+            try
+            {
+                Bitmap bmp = new Bitmap(SystemIcons.Application.ToBitmap(), new Size(size, size));
+                return bmp;
+            }
+            catch
+            {
+                Bitmap bmp = new Bitmap(size, size);
+                return bmp;
+            }
         }
 
-        private void LaunchGroup(ShortcutGroup g)
+        private void UpdateToolTip(Button btn, ShortcutGroup g)
         {
-            List<string> errors = new List<string>();
+            if (g == null) return;
+            string tip = g.Name;
             if (g.Paths != null)
             {
                 for (int i = 0; i < g.Paths.Count; i++)
                 {
-                    try
-                    {
-                        Process.Start(g.Paths[i]);
-                    }
-                    catch (Exception ex)
-                    {
-                        errors.Add(Path.GetFileName(g.Paths[i]) + ": " + ex.Message);
-                    }
+                    tip += "\n" + Path.GetFileName(g.Paths[i]);
                 }
             }
-            if (errors.Count > 0)
-            {
-                MessageBox.Show("部分程式無法啟動：\n" + string.Join("\n", errors.ToArray()), "錯誤", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            }
+            this.toolTip.SetToolTip(btn, tip);
         }
 
-        private void EditGroup(ShortcutGroup g)
-        {
-            GroupEditForm form = new GroupEditForm(g, delegate { RebuildUI(); Reposition(); }, settings);
-            form.ShowDialog(this);
-        }
-
-        private void OpenFileLocation(string path)
+        private void UpdateLayoutAndPosition()
         {
             try
             {
-                Process.Start("explorer.exe", "/select,\"" + path + "\"");
+                if (this.settings == null) return;
+
+                Screen screen = GetTargetScreen();
+                Rectangle wa = screen.WorkingArea;
+
+                int iconSize = this.settings.DockIconSize;
+                int count = this.iconButtons.Count;
+                bool isVertical = this.settings.DockEdge == "Left" || this.settings.DockEdge == "Right";
+
+                int totalLength = PaddingSize * 2 + count * iconSize + Math.Max(0, count - 1) * Spacing;
+                if (count > 0)
+                {
+                    totalLength += Spacing + iconSize; // for add button
+                }
+                else
+                {
+                    totalLength += iconSize + 76; // add button + empty label
+                }
+
+                int thickness = iconSize + PaddingSize * 2;
+
+                int winWidth = isVertical ? thickness : totalLength;
+                int winHeight = isVertical ? totalLength : thickness;
+
+                int x = wa.X;
+                int y = wa.Y;
+
+                string align = this.settings.DockAlign;
+                if (string.IsNullOrEmpty(align)) align = "Center";
+
+                if (isVertical)
+                {
+                    if (align == "Start")
+                    {
+                        y = wa.Y;
+                    }
+                    else if (align == "End")
+                    {
+                        y = wa.Bottom - winHeight;
+                    }
+                    else
+                    {
+                        y = wa.Y + (wa.Height - winHeight) / 2;
+                    }
+                    y += this.settings.DockOffsetAlong;
+
+                    if (this.settings.DockEdge == "Left")
+                    {
+                        x = wa.X + this.settings.DockOffsetEdge;
+                    }
+                    else
+                    {
+                        x = wa.Right - winWidth - this.settings.DockOffsetEdge;
+                    }
+                }
+                else
+                {
+                    if (align == "Start")
+                    {
+                        x = wa.X;
+                    }
+                    else if (align == "End")
+                    {
+                        x = wa.Right - winWidth;
+                    }
+                    else
+                    {
+                        x = wa.X + (wa.Width - winWidth) / 2;
+                    }
+                    x += this.settings.DockOffsetAlong;
+
+                    if (this.settings.DockEdge == "Top")
+                    {
+                        y = wa.Y + this.settings.DockOffsetEdge;
+                    }
+                    else
+                    {
+                        y = wa.Bottom - winHeight - this.settings.DockOffsetEdge;
+                    }
+                }
+
+                this.visibleBounds = new Rectangle(x, y, winWidth, winHeight);
+                this.hiddenBounds = ComputeHiddenBounds(this.visibleBounds, wa, this.settings.DockEdge);
+
+                if (!this.isHiddenByAutoHide)
+                {
+                    this.Bounds = this.visibleBounds;
+                }
+                else
+                {
+                    this.Bounds = this.hiddenBounds;
+                }
+
+                LayoutButtonsAndControls();
             }
             catch (Exception ex)
             {
-                MessageBox.Show("無法開啟檔案位置：" + ex.Message, "錯誤", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                ErrorLog.Write("UpdateLayoutAndPosition error", ex);
             }
         }
 
-        private void RemoveGroup(ShortcutGroup g)
+        private Rectangle ComputeHiddenBounds(Rectangle vis, Rectangle wa, string edge)
         {
-            if (settings.Groups != null)
+            if (edge == "Top")
             {
-                settings.Groups.Remove(g);
-                settings.Save();
-                RebuildUI();
-                Reposition();
+                return new Rectangle(vis.X, wa.Top - vis.Height + SliverSize, vis.Width, vis.Height);
             }
+            else if (edge == "Bottom")
+            {
+                return new Rectangle(vis.X, wa.Bottom - SliverSize, vis.Width, vis.Height);
+            }
+            else if (edge == "Left")
+            {
+                return new Rectangle(wa.Left - vis.Width + SliverSize, vis.Y, vis.Width, vis.Height);
+            }
+            else if (edge == "Right")
+            {
+                return new Rectangle(wa.Right - SliverSize, vis.Y, vis.Width, vis.Height);
+            }
+            return vis;
         }
 
-        private void OnAddButtonClick(object sender, EventArgs e)
+        private Screen GetTargetScreen()
         {
-            OpenFileDialog ofd = new OpenFileDialog();
-            ofd.Multiselect = true;
-            ofd.Filter = "所有檔案 (*.*)|*.*";
-            if (ofd.ShowDialog() == DialogResult.OK && ofd.FileNames.Length > 0)
+            try
             {
-                AddPathsAsGroup(new List<string>(ofd.FileNames));
+                int monitor = this.settings.DockMonitor;
+                if (monitor >= 0 && monitor < Screen.AllScreens.Length)
+                {
+                    return Screen.AllScreens[monitor];
+                }
             }
+            catch
+            {
+            }
+            return Screen.PrimaryScreen;
         }
 
-        private void OnPanelDragEnter(object sender, DragEventArgs e)
+        private void LayoutButtonsAndControls()
         {
-            if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            bool isVertical = this.settings.DockEdge == "Left" || this.settings.DockEdge == "Right";
+            int baseSize = this.settings.DockIconSize;
+            int currentPos = PaddingSize;
+
+            for (int i = 0; i < this.iconButtons.Count; i++)
             {
-                e.Effect = DragDropEffects.Copy;
+                Button btn = this.iconButtons[i];
+                float currentSz = this.iconSizes.ContainsKey(btn) ? this.iconSizes[btn] : baseSize;
+
+                int x = 0, y = 0;
+                if (isVertical)
+                {
+                    x = (this.ClientSize.Width - (int)currentSz) / 2;
+                    y = currentPos;
+                }
+                else
+                {
+                    x = currentPos;
+                    y = (this.ClientSize.Height - (int)currentSz) / 2;
+                }
+
+                Point targetPt = new Point(x, y);
+                this.iconBasePositions[btn] = targetPt;
+                this.iconTargetPositions[btn] = targetPt;
+
+                btn.Width = (int)currentSz;
+                btn.Height = (int)currentSz;
+                btn.Location = targetPt;
+
+                currentPos += baseSize + Spacing;
+            }
+
+            // Add button
+            int addSz = baseSize;
+            int ax = 0, ay = 0;
+            if (isVertical)
+            {
+                ax = (this.ClientSize.Width - addSz) / 2;
+                ay = currentPos;
             }
             else
             {
-                e.Effect = DragDropEffects.None;
+                ax = currentPos;
+                ay = (this.ClientSize.Height - addSz) / 2;
             }
-        }
+            this.addButton.Width = addSz;
+            this.addButton.Height = addSz;
+            this.addButton.Location = new Point(ax, ay);
 
-        private void OnPanelDragDrop(object sender, DragEventArgs e)
-        {
-            if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            // Empty label
+            if (this.emptyLabel.Visible)
             {
-                string[] files = (string[])e.Data.GetData(DataFormats.FileDrop);
-                if (files != null && files.Length > 0)
+                using (Graphics g = this.CreateGraphics())
                 {
-                    AddPathsAsGroup(new List<string>(files));
+                    SizeF sz = g.MeasureString(this.emptyLabel.Text, this.emptyLabel.Font);
+                    this.emptyLabel.Location = new Point((this.ClientSize.Width - (int)sz.Width) / 2, (this.ClientSize.Height - (int)sz.Height) / 2);
                 }
             }
         }
 
-        private void AddPathsAsGroup(List<string> paths)
+        private void IconBtn_Paint(object sender, PaintEventArgs e)
         {
-            if (paths.Count == 0) return;
+            Button btn = sender as Button;
+            if (btn == null) return;
 
-            if (paths.Count == 1)
+            ShortcutGroup g = btn.Tag as ShortcutGroup;
+            if (g != null && g.Paths != null && g.Paths.Count > 1)
             {
-                string singlePath = paths[0];
-                // check duplicate single path
-                if (settings.Groups != null)
+                string countStr = g.Paths.Count.ToString();
+                using (Font badgeFont = new Font("Segoe UI", 8F, FontStyle.Bold))
                 {
-                    bool exists = false;
-                    for (int i = 0; i < settings.Groups.Count; i++)
+                    SizeF sz = e.Graphics.MeasureString(countStr, badgeFont);
+                    Rectangle rect = new Rectangle(btn.Width - (int)sz.Width - 6, btn.Height - (int)sz.Height - 2, (int)sz.Width + 4, (int)sz.Height);
+                    using (Brush bgBrush = new SolidBrush(Color.FromArgb(200, 0, 0, 0)))
                     {
-                        if (settings.Groups[i].Paths != null && settings.Groups[i].Paths.Count == 1 &&
-                            string.Compare(settings.Groups[i].Paths[0], singlePath, StringComparison.OrdinalIgnoreCase) == 0)
+                        e.Graphics.FillRectangle(bgBrush, rect);
+                    }
+                    using (Brush fgBrush = new SolidBrush(Color.White))
+                    {
+                        e.Graphics.DrawString(countStr, badgeFont, fgBrush, rect.X + 2, rect.Y);
+                    }
+                }
+            }
+        }
+
+        private void AnimTimer_Tick(object sender, EventArgs e)
+        {
+            try
+            {
+                if (this.settings == null) return;
+
+                bool animating = false;
+                float baseSize = (float)this.settings.DockIconSize;
+                bool isVertical = this.settings.DockEdge == "Left" || this.settings.DockEdge == "Right";
+
+                // Magnification calculation
+                Point mouseScreen = Cursor.Position;
+                Point mouseClient = this.PointToClient(mouseScreen);
+                bool isInsideDock = this.ClientRectangle.Contains(mouseClient);
+
+                if (this.settings.DockMagnify && isInsideDock && !this.isDragging)
+                {
+                    this.isMagnifying = true;
+                    float zoomSize = (float)this.settings.DockZoomSize;
+                    float influenceRadius = baseSize * 2.5f;
+
+                    foreach (Button btn in this.iconButtons)
+                    {
+                        Point center = new Point(btn.Left + btn.Width / 2, btn.Top + btn.Height / 2);
+                        float dist = (float)Math.Sqrt(Math.Pow(mouseClient.X - center.X, 2) + Math.Pow(mouseClient.Y - center.Y, 2));
+
+                        float target = baseSize;
+                        if (dist < influenceRadius)
                         {
-                            exists = true;
-                            break;
+                            float factor = (float)Math.Cos((dist / influenceRadius) * (Math.PI / 2));
+                            target = baseSize + (zoomSize - baseSize) * Math.Max(0f, factor);
+                        }
+                        this.targetSizes[btn] = target;
+                    }
+                }
+                else
+                {
+                    this.isMagnifying = false;
+                    foreach (Button btn in this.iconButtons)
+                    {
+                        this.targetSizes[btn] = baseSize;
+                    }
+                }
+
+                // Ease sizes and positions
+                float maxCurrentSz = baseSize;
+                foreach (Button btn in this.iconButtons)
+                {
+                    float cur = this.iconSizes[btn];
+                    float tgt = this.targetSizes[btn];
+                    if (Math.Abs(cur - tgt) > 0.1f)
+                    {
+                        cur += (tgt - cur) * 0.3f;
+                        animating = true;
+                    }
+                    else
+                    {
+                        cur = tgt;
+                    }
+                    this.iconSizes[btn] = cur;
+                    if (cur > maxCurrentSz) maxCurrentSz = cur;
+
+                    btn.Width = (int)cur;
+                    btn.Height = (int)cur;
+                }
+
+                // Re-flow positions dynamically based on zoomed sizes
+                int currentPos = PaddingSize;
+                int addSz = (int)baseSize;
+                if (!animating && !this.isMagnifying && !this.isDragging)
+                {
+                    currentPos = PaddingSize + this.iconButtons.Count * ((int)baseSize + Spacing);
+                }
+                else
+                {
+                for (int i = 0; i < this.iconButtons.Count; i++)
+                {
+                    Button btn = this.iconButtons[i];
+                    float curSz = this.iconSizes[btn];
+
+                    int x = 0, y = 0;
+                    if (isVertical)
+                    {
+                        x = (this.ClientSize.Width - (int)curSz) / 2;
+                        y = currentPos;
+                    }
+                    else
+                    {
+                        x = currentPos;
+                        y = (this.ClientSize.Height - (int)curSz) / 2;
+                    }
+
+                    btn.Location = new Point(x, y);
+                    currentPos += (int)curSz + Spacing;
+                }
+
+                // Add button position
+                int ax = 0, ay = 0;
+                if (isVertical)
+                {
+                    ax = (this.ClientSize.Width - addSz) / 2;
+                    ay = currentPos;
+                }
+                else
+                {
+                    ax = currentPos;
+                    ay = (this.ClientSize.Height - addSz) / 2;
+                }
+                this.addButton.Location = new Point(ax, ay);
+                }
+
+                // Resize window thickness if magnification changes height/width away from screen edge
+                if (this.isMagnifying || animating)
+                {
+                    int totalLength = currentPos + addSz + PaddingSize;
+                    int thickness = (int)maxCurrentSz + PaddingSize * 2;
+
+                    int winWidth = isVertical ? thickness : totalLength;
+                    int winHeight = isVertical ? totalLength : thickness;
+
+                    Rectangle wa = GetTargetScreen().WorkingArea;
+                    int x = this.visibleBounds.X;
+                    int y = this.visibleBounds.Y;
+                    // 沿邊方向以原中心為錨點成長，垂直邊方向往螢幕內側成長
+                    if (!isVertical)
+                    {
+                        int centerX = this.visibleBounds.X + this.visibleBounds.Width / 2;
+                        x = centerX - winWidth / 2;
+                        if (x < wa.Left) x = wa.Left;
+                        if (x + winWidth > wa.Right) x = wa.Right - winWidth;
+                        if (this.settings.DockEdge == "Bottom")
+                            y = wa.Bottom - winHeight - this.settings.DockOffsetEdge;
+                        else
+                            y = wa.Top + this.settings.DockOffsetEdge;
+                    }
+                    else
+                    {
+                        int centerY = this.visibleBounds.Y + this.visibleBounds.Height / 2;
+                        y = centerY - winHeight / 2;
+                        if (y < wa.Top) y = wa.Top;
+                        if (y + winHeight > wa.Bottom) y = wa.Bottom - winHeight;
+                        if (this.settings.DockEdge == "Right")
+                            x = wa.Right - winWidth - this.settings.DockOffsetEdge;
+                        else
+                            x = wa.Left + this.settings.DockOffsetEdge;
+                    }
+
+                    if (!this.isHiddenByAutoHide)
+                    {
+                        this.Bounds = new Rectangle(x, y, winWidth, winHeight);
+                    }
+                }
+
+                // Auto-hide check
+                if (this.settings.DockAutoHide && !this.isDragging)
+                {
+                    bool mouseOverWindow = this.Bounds.Contains(mouseScreen);
+                    if (mouseOverWindow)
+                    {
+                        if (this.isHiddenByAutoHide)
+                        {
+                            this.isHiddenByAutoHide = false;
+                            this.Bounds = this.visibleBounds;
+                        }
+                        this.autoHideTimer.Stop();
+                    }
+                    else
+                    {
+                        if (!this.isHiddenByAutoHide && !this.autoHideTimer.Enabled)
+                        {
+                            this.autoHideTimer.Start();
                         }
                     }
-                    if (exists) return;
+                }
+                else if (!this.settings.DockAutoHide && this.isHiddenByAutoHide)
+                {
+                    this.isHiddenByAutoHide = false;
+                    this.Bounds = this.visibleBounds;
                 }
             }
-
-            ShortcutGroup newGroup = new ShortcutGroup();
-            if (paths.Count == 1)
+            catch (Exception ex)
             {
-                newGroup.Name = Path.GetFileNameWithoutExtension(paths[0]);
-                newGroup.Paths = new List<string> { paths[0] };
+                ErrorLog.Write("AnimTimer_Tick error", ex);
+            }
+        }
+
+        private void AutoHideTimer_Tick(object sender, EventArgs e)
+        {
+            this.autoHideTimer.Stop();
+            try
+            {
+                if (this.settings != null && this.settings.DockAutoHide)
+                {
+                    Point mouseScreen = Cursor.Position;
+                    if (!this.Bounds.Contains(mouseScreen))
+                    {
+                        this.isHiddenByAutoHide = true;
+                        this.Bounds = this.hiddenBounds;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                ErrorLog.Write("AutoHideTimer_Tick error", ex);
+            }
+        }
+
+        private void IconBtn_MouseDown(object sender, MouseEventArgs e)
+        {
+            try
+            {
+                if (e.Button == MouseButtons.Left)
+                {
+                    Button btn = sender as Button;
+                    if (btn != null && !(bool)this.settings.DockLock)
+                    {
+                        this.draggedButton = btn;
+                        this.dragStartPoint = e.Location;
+                        this.isDragging = false;
+                        this.originalDragIndex = this.iconButtons.IndexOf(btn);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                ErrorLog.Write("IconBtn_MouseDown error", ex);
+            }
+        }
+
+        private void IconBtn_MouseMove(object sender, MouseEventArgs e)
+        {
+            try
+            {
+                if (this.draggedButton != null && e.Button == MouseButtons.Left)
+                {
+                    if (!this.isDragging)
+                    {
+                        if (Math.Abs(e.X - this.dragStartPoint.X) > 5 || Math.Abs(e.Y - this.dragStartPoint.Y) > 5)
+                        {
+                            this.isDragging = true;
+                            this.dragHoverTimer.Start();
+                        }
+                    }
+
+                    if (this.isDragging)
+                    {
+                        Point mouseScreen = Cursor.Position;
+                        Point mouseClient = this.PointToClient(mouseScreen);
+
+                        bool isVertical = this.settings.DockEdge == "Left" || this.settings.DockEdge == "Right";
+                        int coord = isVertical ? mouseClient.Y : mouseClient.X;
+
+                        int targetIndex = this.originalDragIndex;
+                        for (int i = 0; i < this.iconButtons.Count; i++)
+                        {
+                            Button b = this.iconButtons[i];
+                            int bCoord = isVertical ? (b.Top + b.Height / 2) : (b.Left + b.Width / 2);
+                            if (coord < bCoord)
+                            {
+                                targetIndex = i;
+                                break;
+                            }
+                            targetIndex = i;
+                        }
+
+                        if (targetIndex != this.originalDragIndex)
+                        {
+                            this.iconButtons.Remove(this.draggedButton);
+                            if (targetIndex >= this.iconButtons.Count)
+                            {
+                                this.iconButtons.Add(this.draggedButton);
+                            }
+                            else
+                            {
+                                this.iconButtons.Insert(targetIndex, this.draggedButton);
+                            }
+                            this.originalDragIndex = targetIndex;
+                            LayoutButtonsAndControls();
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                ErrorLog.Write("IconBtn_MouseMove error", ex);
+            }
+        }
+
+        private void IconBtn_MouseUp(object sender, MouseEventArgs e)
+        {
+            try
+            {
+                if (e.Button == MouseButtons.Left)
+                {
+                    if (this.isDragging)
+                    {
+                        this.dragHoverTimer.Stop();
+                        this.isDragging = false;
+                        this.suppressNextClick = true;
+                        this.draggedButton = null;
+                        SaveGroupsFromUI();
+                        LayoutButtonsAndControls();
+                    }
+                    else
+                    {
+                        this.draggedButton = null;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                ErrorLog.Write("IconBtn_MouseUp error", ex);
+            }
+        }
+
+        private void DragHoverTimer_Tick(object sender, EventArgs e)
+        {
+            // Background drag handling if needed
+        }
+
+        private void IconBtn_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                if (this.isDragging) return;
+                if (this.suppressNextClick) { this.suppressNextClick = false; return; }
+
+                Button btn = sender as Button;
+                if (btn == null) return;
+
+                ShortcutGroup g = btn.Tag as ShortcutGroup;
+                if (g == null || g.Paths == null) return;
+
+                List<string> errors = new List<string>();
+                foreach (string path in g.Paths)
+                {
+                    try
+                    {
+                        if (File.Exists(path) || Directory.Exists(path))
+                        {
+                            ProcessStartInfo psi = new ProcessStartInfo(path);
+                            psi.UseShellExecute = true;
+                            Process.Start(psi);
+                        }
+                        else
+                        {
+                            errors.Add("找不到檔案或路徑: " + path);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        errors.Add("無法啟動 " + path + ": " + ex.Message);
+                    }
+                }
+
+                if (errors.Count > 0)
+                {
+                    MessageBox.Show(string.Join("\n", errors.ToArray()), "啟動錯誤", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+            catch (Exception ex)
+            {
+                ErrorLog.Write("IconBtn_Click error", ex);
+            }
+        }
+
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            base.OnMouseClick(e);
+            if (e.Button == MouseButtons.Right)
+            {
+                ShowDockContextMenu(e.Location);
+            }
+        }
+
+        private void ShowDockContextMenu(Point pt)
+        {
+            try
+            {
+                ContextMenu menu = new ContextMenu();
+                MenuItem addMi = new MenuItem("新增應用程式...", delegate { AddButton_Click(null, EventArgs.Empty); });
+                menu.MenuItems.Add(addMi);
+                menu.Show(this, pt);
+            }
+            catch (Exception ex)
+            {
+                ErrorLog.Write("ShowDockContextMenu error", ex);
+            }
+        }
+
+        private void IconBtn_MouseUpContext(object sender, MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Right)
+            {
+                Button btn = sender as Button;
+                if (btn == null) return;
+
+                ShortcutGroup g = btn.Tag as ShortcutGroup;
+                if (g == null) return;
+
+                ContextMenu menu = new ContextMenu();
+
+                menu.MenuItems.Add(new MenuItem("開啟全部", delegate
+                {
+                    IconBtn_Click(btn, EventArgs.Empty);
+                }));
+
+                menu.MenuItems.Add(new MenuItem("編輯", delegate
+                {
+                    try
+                    {
+                        GroupEditForm editForm = new GroupEditForm(g, delegate
+                        {
+                            RebuildIcons();
+                            UpdateLayoutAndPosition();
+                            if (this.settings != null) this.settings.Save();
+                        }, this.settings);
+                        editForm.ShowDialog(this);
+                    }
+                    catch (Exception ex)
+                    {
+                        ErrorLog.Write("Edit group error", ex);
+                    }
+                }));
+
+                if (g.Paths != null && g.Paths.Count > 0 && File.Exists(g.Paths[0]))
+                {
+                    menu.MenuItems.Add(new MenuItem("開啟檔案位置", delegate
+                    {
+                        try
+                        {
+                            string path = g.Paths[0];
+                            Process.Start("explorer.exe", "/select,\"" + path + "\"");
+                        }
+                        catch (Exception ex)
+                        {
+                            ErrorLog.Write("Open file location error", ex);
+                        }
+                    }));
+                }
+
+                menu.MenuItems.Add(new MenuItem("移除", delegate
+                {
+                    try
+                    {
+                        if (this.settings != null && this.settings.Groups != null)
+                        {
+                            this.settings.Groups.Remove(g);
+                            this.settings.Save();
+                            RebuildIcons();
+                            UpdateLayoutAndPosition();
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        ErrorLog.Write("Remove group error", ex);
+                    }
+                }));
+
+                menu.Show(btn, e.Location);
+            }
+        }
+
+        // Hook up right click to icon buttons
+        private void AttachContextMenu(Button btn)
+        {
+            btn.MouseUp += IconBtn_MouseUpContext;
+        }
+
+        // Override button creation in RebuildIcons by updating subscription
+        // We will inject AttachContextMenu inside RebuildIcons loop:
+        // (Handled implicitly since we can just wire it when creating buttons)
+
+        private void AddButton_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                using (OpenFileDialog ofd = new OpenFileDialog())
+                {
+                    ofd.Multiselect = true;
+                    ofd.Title = "選擇要加入 Dock 的檔案";
+                    if (ofd.ShowDialog(this) == DialogResult.OK && ofd.FileNames.Length > 0)
+                    {
+                        AddFilesAsGroup(new List<string>(ofd.FileNames));
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                ErrorLog.Write("AddButton_Click error", ex);
+            }
+        }
+
+        private void AddFilesAsGroup(List<string> paths)
+        {
+            try
+            {
+                if (paths == null || paths.Count == 0) return;
+
+                if (this.settings.Groups == null)
+                {
+                    this.settings.Groups = new List<ShortcutGroup>();
+                }
+
+                if (paths.Count == 1)
+                {
+                    string singlePath = paths[0];
+                    foreach (ShortcutGroup existing in this.settings.Groups)
+                    {
+                        if (existing.Paths != null && existing.Paths.Count == 1 && existing.Paths[0].Equals(singlePath, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return; // exact duplicate single skip
+                        }
+                    }
+                }
+
+                ShortcutGroup newGroup = new ShortcutGroup();
+                newGroup.Paths = paths;
+                try
+                {
+                    newGroup.Name = paths.Count > 1
+                        ? Path.GetFileNameWithoutExtension(paths[0]) + " 等" + paths.Count.ToString() + "個"
+                        : Path.GetFileNameWithoutExtension(paths[0]);
+                }
+                catch
+                {
+                    newGroup.Name = "捷徑群組";
+                }
+
+                this.settings.Groups.Add(newGroup);
+                this.settings.Save();
+
+                RebuildIcons();
+                UpdateLayoutAndPosition();
+            }
+            catch (Exception ex)
+            {
+                ErrorLog.Write("AddFilesAsGroup error", ex);
+            }
+        }
+
+        protected override void OnDragEnter(DragEventArgs drgevent)
+        {
+            base.OnDragEnter(drgevent);
+            if (drgevent.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                drgevent.Effect = DragDropEffects.Copy;
             }
             else
             {
-                newGroup.Name = Path.GetFileNameWithoutExtension(paths[0]) + " 等" + paths.Count.ToString() + "個";
-                newGroup.Paths = new List<string>(paths);
+                drgevent.Effect = DragDropEffects.None;
             }
+        }
 
-            if (settings.Groups == null)
+        protected override void OnDragDrop(DragEventArgs drgevent)
+        {
+            base.OnDragDrop(drgevent);
+            try
             {
-                settings.Groups = new List<ShortcutGroup>();
+                if (drgevent.Data.GetDataPresent(DataFormats.FileDrop))
+                {
+                    string[] files = drgevent.Data.GetData(DataFormats.FileDrop) as string[];
+                    if (files != null && files.Length > 0)
+                    {
+                        AddFilesAsGroup(new List<string>(files));
+                    }
+                }
             }
-            settings.Groups.Add(newGroup);
-            settings.Save();
-            RebuildUI();
-            Reposition();
+            catch (Exception ex)
+            {
+                ErrorLog.Write("OnDragDrop error", ex);
+            }
+        }
+
+        private void SaveGroupsFromUI()
+        {
+            try
+            {
+                if (this.settings == null) return;
+                List<ShortcutGroup> newGroups = new List<ShortcutGroup>();
+                foreach (Button btn in this.iconButtons)
+                {
+                    ShortcutGroup g = btn.Tag as ShortcutGroup;
+                    if (g != null)
+                    {
+                        newGroups.Add(g);
+                    }
+                }
+                this.settings.Groups = newGroups;
+                this.settings.Save();
+            }
+            catch (Exception ex)
+            {
+                ErrorLog.Write("SaveGroupsFromUI error", ex);
+            }
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            try
+            {
+                if (this.animTimer != null) { this.animTimer.Stop(); this.animTimer.Dispose(); }
+                if (this.autoHideTimer != null) { this.autoHideTimer.Stop(); this.autoHideTimer.Dispose(); }
+                if (this.dragHoverTimer != null) { this.dragHoverTimer.Stop(); this.dragHoverTimer.Dispose(); }
+                if (this.toolTip != null) { this.toolTip.Dispose(); }
+            }
+            catch
+            {
+            }
+            base.OnFormClosed(e);
         }
     }
 
@@ -4157,14 +4262,16 @@ internal static class BlackoutNative
 
         private TextBox txtSummon;
         private TextBox txtBlackout;
-        private TextBox txtMute;
         private TextBox txtDock;
         private TextBox txtFocus;
+        private Label lblStatusSummon;
+        private Label lblStatusBlackout;
+        private Label lblStatusDock;
+        private Label lblStatusFocus;
+        private TabControl tabControl;
 
         private TrackBar tbOpacity;
         private Label lblOpacityVal;
-        private RadioButton rbLeft;
-        private RadioButton rbRight;
         private ComboBox cmbMonitor;
 
         private CheckBox chkChimeEnable;
@@ -4179,19 +4286,15 @@ internal static class BlackoutNative
         private string tempChimeSoundPath;
 
         private CheckBox chkFocusBlackout;
-        private CheckBox chkFocusMuteOthers;
         private CheckBox chkFocusPauseChime;
         private CheckBox chkFocusHideDock;
         private CheckBox chkFocusLaunchPrograms;
         private NumericUpDown numFocusMinutes;
         private CheckBox chkFocusAutoExit;
-        private ListBox lstWhitelist;
-        private TextBox txtWhitelistAdd;
         private ListBox lstFocusLaunch;
 
         private uint modSummon, vkSummon;
         private uint modBlackout, vkBlackout;
-        private uint modMute, vkMute;
         private uint modDock, vkDock;
         private uint modFocus, vkFocus;
 
@@ -4209,7 +4312,7 @@ internal static class BlackoutNative
             BackColor = Color.FromArgb(30, 30, 34);
             ForeColor = Color.White;
 
-            TabControl tabControl = new TabControl();
+            tabControl = new TabControl();
             tabControl.Location = new Point(12, 12);
             tabControl.Size = new Size(480, 530);
             tabControl.BackColor = Color.FromArgb(30, 30, 34);
@@ -4226,6 +4329,12 @@ internal static class BlackoutNative
             tpChime.ForeColor = Color.White;
             BuildChimeTab(tpChime);
             tabControl.TabPages.Add(tpChime);
+
+            TabPage tpDock = new TabPage("Dock");
+            tpDock.BackColor = Color.FromArgb(37, 37, 38);
+            tpDock.ForeColor = Color.White;
+            BuildDockTab(tpDock);
+            tabControl.TabPages.Add(tpDock);
 
             TabPage tpFocus = new TabPage("專注模式");
             tpFocus.BackColor = Color.FromArgb(37, 37, 38);
@@ -4258,7 +4367,17 @@ internal static class BlackoutNative
             LoadValues();
         }
 
-        private TextBox CreateHotkeyRow(TabPage tp, string labelText, int y, out uint modOut, out uint vkOut)
+        public void SelectTab(int index)
+        {
+            try
+            {
+                if (tabControl != null && index >= 0 && index < tabControl.TabPages.Count)
+                    tabControl.SelectedIndex = index;
+            }
+            catch { }
+        }
+
+        private TextBox CreateHotkeyRow(TabPage tp, string labelText, int y, out uint modOut, out uint vkOut, string statusKey, out Label statusLabel)
         {
             uint m = 0, v = 0;
             modOut = 0;
@@ -4287,26 +4406,231 @@ internal static class BlackoutNative
                 {
                     if (txt == txtSummon) { modSummon = m; vkSummon = v; }
                     else if (txt == txtBlackout) { modBlackout = m; vkBlackout = v; }
-                    else if (txt == txtMute) { modMute = m; vkMute = v; }
                     else if (txt == txtDock) { modDock = m; vkDock = v; }
                     else if (txt == txtFocus) { modFocus = m; vkFocus = v; }
                 }
             };
             tp.Controls.Add(txt);
+
+            statusLabel = new Label();
+            statusLabel.Text = HotkeyStatus.Describe(statusKey);
+            statusLabel.Location = new Point(340, y);
+            statusLabel.Size = new Size(130, 32);
+            statusLabel.ForeColor = HotkeyStatus.Describe(statusKey) == "已註冊"
+                ? Color.FromArgb(120, 220, 140) : Color.FromArgb(240, 150, 120);
+            tp.Controls.Add(statusLabel);
             return txt;
+        }
+
+        private ComboBox cmbDockMonitor;
+        private RadioButton radDockTop;
+        private RadioButton radDockBottom;
+        private RadioButton radDockLeft;
+        private RadioButton radDockRight;
+        private RadioButton radDockAlignCenter;
+        private RadioButton radDockAlignStart;
+        private RadioButton radDockAlignEnd;
+        private NumericUpDown numDockOffsetAlong;
+        private NumericUpDown numDockOffsetEdge;
+        private TrackBar trkDockIconSize;
+        private Label lblDockIconSizeVal;
+        private CheckBox chkDockMagnify;
+        private TrackBar trkDockZoomSize;
+        private Label lblDockZoomSizeVal;
+        private CheckBox chkDockAutoHide;
+        private TrackBar trkDockOpacity;
+        private Label lblDockOpacityVal;
+        private RadioButton radDockNormal;
+        private RadioButton radDockTopmost;
+        private CheckBox chkDockLock;
+
+        private void BuildDockTab(TabPage tp)
+        {
+            tp.BackColor = System.Drawing.Color.FromArgb(37, 37, 38);
+            tp.AutoScroll = true;
+
+            int y = 15;
+            int left1 = 15;
+            int left2 = 180;
+
+            Label lblMonitor = new Label() { Text = "Dock 螢幕：", Location = new System.Drawing.Point(left1, y + 3), AutoSize = true, ForeColor = System.Drawing.Color.White };
+            cmbDockMonitor = new ComboBox() { Location = new System.Drawing.Point(left2, y), Width = 260, DropDownStyle = ComboBoxStyle.DropDownList, BackColor = System.Drawing.Color.FromArgb(45, 45, 48), ForeColor = System.Drawing.Color.White };
+            cmbDockMonitor.Items.Add("主螢幕");
+            for (int i = 0; i < Screen.AllScreens.Length; i++)
+            {
+                Screen s = Screen.AllScreens[i];
+                string primaryText = s.Primary ? "（主螢幕）" : "";
+                cmbDockMonitor.Items.Add(string.Format("螢幕 {0}：{1}x{2} @ ({3},{4}){5}", i + 1, s.Bounds.Width, s.Bounds.Height, s.Bounds.X, s.Bounds.Y, primaryText));
+            }
+            tp.Controls.Add(lblMonitor);
+            tp.Controls.Add(cmbDockMonitor);
+            y += 35;
+
+            Label lblEdge = new Label() { Text = "Dock 位置（邊）：", Location = new System.Drawing.Point(left1, y + 3), AutoSize = true, ForeColor = System.Drawing.Color.White };
+            Panel pnlDockEdge = new Panel() { Location = new System.Drawing.Point(left2, y), Size = new System.Drawing.Size(280, 26), BackColor = System.Drawing.Color.FromArgb(37, 37, 38) };
+            radDockTop = new RadioButton() { Text = "上", Location = new System.Drawing.Point(0, 0), AutoSize = false, Size = new System.Drawing.Size(55, 23), ForeColor = System.Drawing.Color.White };
+            radDockBottom = new RadioButton() { Text = "下", Location = new System.Drawing.Point(55, 0), AutoSize = false, Size = new System.Drawing.Size(55, 23), ForeColor = System.Drawing.Color.White };
+            radDockLeft = new RadioButton() { Text = "左", Location = new System.Drawing.Point(110, 0), AutoSize = false, Size = new System.Drawing.Size(55, 23), ForeColor = System.Drawing.Color.White };
+            radDockRight = new RadioButton() { Text = "右", Location = new System.Drawing.Point(165, 0), AutoSize = false, Size = new System.Drawing.Size(55, 23), ForeColor = System.Drawing.Color.White };
+            pnlDockEdge.Controls.Add(radDockTop);
+            pnlDockEdge.Controls.Add(radDockBottom);
+            pnlDockEdge.Controls.Add(radDockLeft);
+            pnlDockEdge.Controls.Add(radDockRight);
+            tp.Controls.Add(lblEdge);
+            tp.Controls.Add(pnlDockEdge);
+            y += 35;
+
+            Label lblAlign = new Label() { Text = "對齊：", Location = new System.Drawing.Point(left1, y + 3), AutoSize = true, ForeColor = System.Drawing.Color.White };
+            Panel pnlDockAlign = new Panel() { Location = new System.Drawing.Point(left2, y), Size = new System.Drawing.Size(280, 26), BackColor = System.Drawing.Color.FromArgb(37, 37, 38) };
+            radDockAlignCenter = new RadioButton() { Text = "置中", Location = new System.Drawing.Point(0, 0), AutoSize = false, Size = new System.Drawing.Size(72, 23), ForeColor = System.Drawing.Color.White };
+            radDockAlignStart = new RadioButton() { Text = "靠前", Location = new System.Drawing.Point(75, 0), AutoSize = false, Size = new System.Drawing.Size(72, 23), ForeColor = System.Drawing.Color.White };
+            radDockAlignEnd = new RadioButton() { Text = "靠後", Location = new System.Drawing.Point(150, 0), AutoSize = false, Size = new System.Drawing.Size(72, 23), ForeColor = System.Drawing.Color.White };
+            pnlDockAlign.Controls.Add(radDockAlignCenter);
+            pnlDockAlign.Controls.Add(radDockAlignStart);
+            pnlDockAlign.Controls.Add(radDockAlignEnd);
+            tp.Controls.Add(lblAlign);
+            tp.Controls.Add(pnlDockAlign);
+            y += 35;
+
+            Label lblOffsetAlong = new Label() { Text = "沿邊微調 (px)：", Location = new System.Drawing.Point(left1, y + 3), AutoSize = true, ForeColor = System.Drawing.Color.White };
+            numDockOffsetAlong = new NumericUpDown() { Location = new System.Drawing.Point(left2, y), Width = 100, Minimum = -1000, Maximum = 1000, BackColor = System.Drawing.Color.FromArgb(45, 45, 48), ForeColor = System.Drawing.Color.White };
+            tp.Controls.Add(lblOffsetAlong);
+            tp.Controls.Add(numDockOffsetAlong);
+            y += 35;
+
+            Label lblOffsetEdge = new Label() { Text = "距邊距離 (px)：", Location = new System.Drawing.Point(left1, y + 3), AutoSize = true, ForeColor = System.Drawing.Color.White };
+            numDockOffsetEdge = new NumericUpDown() { Location = new System.Drawing.Point(left2, y), Width = 100, Minimum = -50, Maximum = 200, BackColor = System.Drawing.Color.FromArgb(45, 45, 48), ForeColor = System.Drawing.Color.White };
+            tp.Controls.Add(lblOffsetEdge);
+            tp.Controls.Add(numDockOffsetEdge);
+            y += 35;
+
+            Label lblIconSize = new Label() { Text = "圖示大小：", Location = new System.Drawing.Point(left1, y + 5), AutoSize = true, ForeColor = System.Drawing.Color.White };
+            trkDockIconSize = new TrackBar() { Location = new System.Drawing.Point(left2 - 5, y), Width = 200, Minimum = 24, Maximum = 96, TickFrequency = 8 };
+            lblDockIconSizeVal = new Label() { Text = "24", Location = new System.Drawing.Point(left2 + 200, y + 5), AutoSize = true, ForeColor = System.Drawing.Color.White };
+            trkDockIconSize.Scroll += delegate { lblDockIconSizeVal.Text = trkDockIconSize.Value.ToString(); };
+            tp.Controls.Add(lblIconSize);
+            tp.Controls.Add(trkDockIconSize);
+            tp.Controls.Add(lblDockIconSizeVal);
+            y += 45;
+
+            chkDockMagnify = new CheckBox() { Text = "滑鼠放大效果", Location = new System.Drawing.Point(left1, y + 3), AutoSize = true, ForeColor = System.Drawing.Color.White };
+            tp.Controls.Add(chkDockMagnify);
+            y += 35;
+
+            Label lblZoomSize = new Label() { Text = "放大尺寸：", Location = new System.Drawing.Point(left1, y + 5), AutoSize = true, ForeColor = System.Drawing.Color.White };
+            trkDockZoomSize = new TrackBar() { Location = new System.Drawing.Point(left2 - 5, y), Width = 200, Minimum = 48, Maximum = 160, TickFrequency = 10 };
+            lblDockZoomSizeVal = new Label() { Text = "48", Location = new System.Drawing.Point(left2 + 200, y + 5), AutoSize = true, ForeColor = System.Drawing.Color.White };
+            trkDockZoomSize.Scroll += delegate { lblDockZoomSizeVal.Text = trkDockZoomSize.Value.ToString(); };
+            tp.Controls.Add(lblZoomSize);
+            tp.Controls.Add(trkDockZoomSize);
+            tp.Controls.Add(lblDockZoomSizeVal);
+            y += 45;
+
+            chkDockAutoHide = new CheckBox() { Text = "自動隱藏（滑鼠離開縮到邊緣，碰邊緣滑出）", Location = new System.Drawing.Point(left1, y + 3), AutoSize = true, ForeColor = System.Drawing.Color.White };
+            tp.Controls.Add(chkDockAutoHide);
+            y += 35;
+
+            Label lblOpacity = new Label() { Text = "Dock 不透明度：", Location = new System.Drawing.Point(left1, y + 5), AutoSize = true, ForeColor = System.Drawing.Color.White };
+            trkDockOpacity = new TrackBar() { Location = new System.Drawing.Point(left2 - 5, y), Width = 200, Minimum = 30, Maximum = 100, TickFrequency = 10 };
+            lblDockOpacityVal = new Label() { Text = "100%", Location = new System.Drawing.Point(left2 + 200, y + 5), AutoSize = true, ForeColor = System.Drawing.Color.White };
+            trkDockOpacity.Scroll += delegate { lblDockOpacityVal.Text = trkDockOpacity.Value.ToString() + "%"; };
+            tp.Controls.Add(lblOpacity);
+            tp.Controls.Add(trkDockOpacity);
+            tp.Controls.Add(lblDockOpacityVal);
+            y += 45;
+
+            Label lblLevel = new Label() { Text = "顯示層級：", Location = new System.Drawing.Point(left1, y + 3), AutoSize = true, ForeColor = System.Drawing.Color.White };
+            Panel pnlDockLevel = new Panel() { Location = new System.Drawing.Point(left2, y), Size = new System.Drawing.Size(280, 52), BackColor = System.Drawing.Color.FromArgb(37, 37, 38) };
+            radDockNormal = new RadioButton() { Text = "桌面層（可被程式擋住）", Location = new System.Drawing.Point(0, 0), AutoSize = true, ForeColor = System.Drawing.Color.White };
+            radDockTopmost = new RadioButton() { Text = "永遠最上層", Location = new System.Drawing.Point(0, 25), AutoSize = true, ForeColor = System.Drawing.Color.White };
+            pnlDockLevel.Controls.Add(radDockNormal);
+            pnlDockLevel.Controls.Add(radDockTopmost);
+            tp.Controls.Add(lblLevel);
+            tp.Controls.Add(pnlDockLevel);
+            y += 55;
+
+            chkDockLock = new CheckBox() { Text = "鎖定圖示（不可拖曳排序）", Location = new System.Drawing.Point(left1, y + 3), AutoSize = true, ForeColor = System.Drawing.Color.White };
+            tp.Controls.Add(chkDockLock);
+        }
+
+        private void LoadDockValues()
+        {
+            if (settings == null) return;
+
+            cmbDockMonitor.SelectedIndex = Math.Max(0, Math.Min(cmbDockMonitor.Items.Count - 1, settings.DockMonitor + 1));
+
+            string edge = settings.DockEdge != null ? settings.DockEdge.ToLower() : "bottom";
+            if (edge == "top") radDockTop.Checked = true;
+            else if (edge == "left") radDockLeft.Checked = true;
+            else if (edge == "right") radDockRight.Checked = true;
+            else radDockBottom.Checked = true;
+
+            string align = settings.DockAlign != null ? settings.DockAlign.ToLower() : "center";
+            if (align == "start") radDockAlignStart.Checked = true;
+            else if (align == "end") radDockAlignEnd.Checked = true;
+            else radDockAlignCenter.Checked = true;
+
+            numDockOffsetAlong.Value = Math.Max(numDockOffsetAlong.Minimum, Math.Min(numDockOffsetAlong.Maximum, settings.DockOffsetAlong));
+            numDockOffsetEdge.Value = Math.Max(numDockOffsetEdge.Minimum, Math.Min(numDockOffsetEdge.Maximum, settings.DockOffsetEdge));
+
+            int iconSize = settings.DockIconSize < 24 ? 48 : settings.DockIconSize;
+            trkDockIconSize.Value = Math.Max(trkDockIconSize.Minimum, Math.Min(trkDockIconSize.Maximum, iconSize));
+            lblDockIconSizeVal.Text = trkDockIconSize.Value.ToString();
+
+            chkDockMagnify.Checked = settings.DockMagnify;
+
+            int zoomSize = settings.DockZoomSize < 48 ? 64 : settings.DockZoomSize;
+            trkDockZoomSize.Value = Math.Max(trkDockZoomSize.Minimum, Math.Min(trkDockZoomSize.Maximum, zoomSize));
+            lblDockZoomSizeVal.Text = trkDockZoomSize.Value.ToString();
+
+            chkDockAutoHide.Checked = settings.DockAutoHide;
+
+            int opacityVal = settings.DockOpacity <= 0 ? 100 : (int)(settings.DockOpacity * 100.0);
+            trkDockOpacity.Value = Math.Max(trkDockOpacity.Minimum, Math.Min(trkDockOpacity.Maximum, opacityVal));
+            lblDockOpacityVal.Text = trkDockOpacity.Value.ToString() + "%";
+
+            if (settings.DockTopmost) radDockTopmost.Checked = true;
+            else radDockNormal.Checked = true;
+
+            chkDockLock.Checked = settings.DockLock;
+        }
+
+        private void PopulateDockSettings(Settings s)
+        {
+            if (s == null) return;
+
+            s.DockMonitor = cmbDockMonitor.SelectedIndex - 1;
+
+            if (radDockTop.Checked) s.DockEdge = "Top";
+            else if (radDockLeft.Checked) s.DockEdge = "Left";
+            else if (radDockRight.Checked) s.DockEdge = "Right";
+            else s.DockEdge = "Bottom";
+
+            if (radDockAlignStart.Checked) s.DockAlign = "Start";
+            else if (radDockAlignEnd.Checked) s.DockAlign = "End";
+            else s.DockAlign = "Center";
+
+            s.DockOffsetAlong = (int)numDockOffsetAlong.Value;
+            s.DockOffsetEdge = (int)numDockOffsetEdge.Value;
+            s.DockIconSize = trkDockIconSize.Value;
+            s.DockMagnify = chkDockMagnify.Checked;
+            s.DockZoomSize = trkDockZoomSize.Value;
+            s.DockAutoHide = chkDockAutoHide.Checked;
+            s.DockOpacity = trkDockOpacity.Value / 100.0;
+            s.DockTopmost = radDockTopmost.Checked;
+            s.DockLock = chkDockLock.Checked;
         }
 
         private void BuildGeneralTab(TabPage tp)
         {
             int y = 15;
-            txtSummon = CreateHotkeyRow(tp, "呼叫主控台：", y, out modSummon, out vkSummon); y += 35;
-            txtBlackout = CreateHotkeyRow(tp, "黑屏切換：", y, out modBlackout, out vkBlackout); y += 35;
-            txtMute = CreateHotkeyRow(tp, "主音量靜音：", y, out modMute, out vkMute); y += 35;
-            txtDock = CreateHotkeyRow(tp, "Dock 開關：", y, out modDock, out vkDock); y += 35;
-            txtFocus = CreateHotkeyRow(tp, "專注模式：", y, out modFocus, out vkFocus); y += 30;
+            txtSummon = CreateHotkeyRow(tp, "呼叫主控台：", y, out modSummon, out vkSummon, "summon", out lblStatusSummon); y += 35;
+            txtBlackout = CreateHotkeyRow(tp, "黑屏切換：", y, out modBlackout, out vkBlackout, "blackout", out lblStatusBlackout); y += 35;
+            txtDock = CreateHotkeyRow(tp, "Dock 開關：", y, out modDock, out vkDock, "dock", out lblStatusDock); y += 35;
+            txtFocus = CreateHotkeyRow(tp, "專注模式：", y, out modFocus, out vkFocus, "focus", out lblStatusFocus); y += 30;
 
             Label lblHint = new Label();
-            lblHint.Text = "提示：點選欄位後直接按下想要的組合鍵";
+            lblHint.Text = "提示：點選欄位後直接按下想要的組合鍵；右側為目前註冊狀態";
             lblHint.Location = new Point(15, y);
             lblHint.AutoSize = true;
             lblHint.ForeColor = Color.FromArgb(160, 160, 165);
@@ -4335,28 +4659,6 @@ internal static class BlackoutNative
             lblOpacityVal.ForeColor = Color.White;
             tp.Controls.Add(lblOpacityVal);
             y += 50;
-
-            Label lblSide = new Label();
-            lblSide.Text = "Dock 位置：";
-            lblSide.Location = new Point(15, y);
-            lblSide.AutoSize = true;
-            lblSide.ForeColor = Color.White;
-            tp.Controls.Add(lblSide);
-
-            rbLeft = new RadioButton();
-            rbLeft.Text = "左側";
-            rbLeft.Location = new Point(150, y);
-            rbLeft.Size = new Size(80, 23);
-            rbLeft.ForeColor = Color.White;
-            tp.Controls.Add(rbLeft);
-
-            rbRight = new RadioButton();
-            rbRight.Text = "右側";
-            rbRight.Location = new Point(240, y);
-            rbRight.Size = new Size(80, 23);
-            rbRight.ForeColor = Color.White;
-            tp.Controls.Add(rbRight);
-            y += 35;
 
             Label lblMon = new Label();
             lblMon.Text = "黑屏目標螢幕：";
@@ -4550,28 +4852,20 @@ internal static class BlackoutNative
             chkFocusBlackout.ForeColor = Color.White;
             tp.Controls.Add(chkFocusBlackout);
 
-            chkFocusMuteOthers = new CheckBox();
-            chkFocusMuteOthers.Text = "靜音白名單以外的程式";
-            chkFocusMuteOthers.Location = new Point(180, y);
-            chkFocusMuteOthers.AutoSize = true;
-            chkFocusMuteOthers.ForeColor = Color.White;
-            tp.Controls.Add(chkFocusMuteOthers);
-            y += 30;
-
             chkFocusPauseChime = new CheckBox();
+            chkFocusPauseChime.Location = new Point(180, y);
             chkFocusPauseChime.Text = "暫停報時";
-            chkFocusPauseChime.Location = new Point(20, y);
             chkFocusPauseChime.AutoSize = true;
             chkFocusPauseChime.ForeColor = Color.White;
             tp.Controls.Add(chkFocusPauseChime);
 
             chkFocusHideDock = new CheckBox();
             chkFocusHideDock.Text = "隱藏 Dock";
-            chkFocusHideDock.Location = new Point(180, y);
+            chkFocusHideDock.Location = new Point(20, y + 30);
             chkFocusHideDock.AutoSize = true;
             chkFocusHideDock.ForeColor = Color.White;
             tp.Controls.Add(chkFocusHideDock);
-            y += 30;
+            y += 60;
 
             chkFocusLaunchPrograms = new CheckBox();
             chkFocusLaunchPrograms.Text = "開始時啟動指定程式";
@@ -4612,63 +4906,25 @@ internal static class BlackoutNative
             tp.Controls.Add(chkFocusAutoExit);
             y += 35;
 
-            Label lblWLTitle = new Label();
-            lblWLTitle.Text = "音效白名單 (行程名稱)：";
-            lblWLTitle.Location = new Point(20, y);
-            lblWLTitle.AutoSize = true;
-            lblWLTitle.ForeColor = Color.White;
-            tp.Controls.Add(lblWLTitle);
-
             Label lblLPTitle = new Label();
             lblLPTitle.Text = "專注啟動程式：";
-            lblLPTitle.Location = new Point(250, y);
+            lblLPTitle.Location = new Point(20, y);
             lblLPTitle.AutoSize = true;
             lblLPTitle.ForeColor = Color.White;
             tp.Controls.Add(lblLPTitle);
             y += 20;
 
-            lstWhitelist = new ListBox();
-            lstWhitelist.Location = new Point(20, y);
-            lstWhitelist.Size = new Size(210, 80);
-            lstWhitelist.BackColor = Color.FromArgb(45, 45, 48);
-            lstWhitelist.ForeColor = Color.White;
-            tp.Controls.Add(lstWhitelist);
-
             lstFocusLaunch = new ListBox();
-            lstFocusLaunch.Location = new Point(250, y);
-            lstFocusLaunch.Size = new Size(210, 80);
+            lstFocusLaunch.Location = new Point(20, y);
+            lstFocusLaunch.Size = new Size(440, 110);
             lstFocusLaunch.BackColor = Color.FromArgb(45, 45, 48);
             lstFocusLaunch.ForeColor = Color.White;
             tp.Controls.Add(lstFocusLaunch);
-            y += 85;
-
-            txtWhitelistAdd = new TextBox();
-            txtWhitelistAdd.Location = new Point(20, y);
-            txtWhitelistAdd.Size = new Size(130, 23);
-            txtWhitelistAdd.BackColor = Color.FromArgb(45, 45, 48);
-            txtWhitelistAdd.ForeColor = Color.White;
-            tp.Controls.Add(txtWhitelistAdd);
-
-            Button btnAddWL = new Button();
-            btnAddWL.Text = "新增";
-            btnAddWL.Location = new Point(155, y - 1);
-            btnAddWL.Size = new Size(75, 26);
-            btnAddWL.BackColor = Color.FromArgb(51, 51, 55);
-            btnAddWL.ForeColor = Color.White;
-            btnAddWL.FlatStyle = FlatStyle.Flat;
-            btnAddWL.Click += delegate {
-                string pName = txtWhitelistAdd.Text.Trim();
-                if (!string.IsNullOrEmpty(pName) && !lstWhitelist.Items.Contains(pName))
-                {
-                    lstWhitelist.Items.Add(pName);
-                    txtWhitelistAdd.Clear();
-                }
-            };
-            tp.Controls.Add(btnAddWL);
+            y += 115;
 
             Button btnAddLP = new Button();
             btnAddLP.Text = "新增程式";
-            btnAddLP.Location = new Point(250, y - 1);
+            btnAddLP.Location = new Point(20, y - 1);
             btnAddLP.Size = new Size(95, 26);
             btnAddLP.BackColor = Color.FromArgb(51, 51, 55);
             btnAddLP.ForeColor = Color.White;
@@ -4691,9 +4947,9 @@ internal static class BlackoutNative
             tp.Controls.Add(btnAddLP);
 
             Button btnRemLP = new Button();
-            btnRemLP.Text = "移除";
-            btnRemLP.Location = new Point(355, y - 1);
-            btnRemLP.Size = new Size(75, 26);
+            btnRemLP.Text = "移除選取";
+            btnRemLP.Location = new Point(125, y - 1);
+            btnRemLP.Size = new Size(95, 26);
             btnRemLP.BackColor = Color.FromArgb(51, 51, 55);
             btnRemLP.ForeColor = Color.White;
             btnRemLP.FlatStyle = FlatStyle.Flat;
@@ -4704,22 +4960,6 @@ internal static class BlackoutNative
                 }
             };
             tp.Controls.Add(btnRemLP);
-            y += 30;
-
-            Button btnRemWL = new Button();
-            btnRemWL.Text = "移除選取白名單";
-            btnRemWL.Location = new Point(20, y);
-            btnRemWL.Size = new Size(130, 26);
-            btnRemWL.BackColor = Color.FromArgb(51, 51, 55);
-            btnRemWL.ForeColor = Color.White;
-            btnRemWL.FlatStyle = FlatStyle.Flat;
-            btnRemWL.Click += delegate {
-                if (lstWhitelist.SelectedIndex >= 0)
-                {
-                    lstWhitelist.Items.RemoveAt(lstWhitelist.SelectedIndex);
-                }
-            };
-            tp.Controls.Add(btnRemWL);
         }
 
         private void LoadValues()
@@ -4729,9 +4969,6 @@ internal static class BlackoutNative
 
             txtBlackout.Text = settings.HotkeyBlackout;
             HotkeyHelper.TryParse(settings.HotkeyBlackout, out modBlackout, out vkBlackout);
-
-            txtMute.Text = settings.HotkeyMute;
-            HotkeyHelper.TryParse(settings.HotkeyMute, out modMute, out vkMute);
 
             txtDock.Text = settings.HotkeyDock;
             HotkeyHelper.TryParse(settings.HotkeyDock, out modDock, out vkDock);
@@ -4745,16 +4982,7 @@ internal static class BlackoutNative
             tbOpacity.Value = op;
             lblOpacityVal.Text = op.ToString() + "%";
 
-            if (string.Compare(settings.DockSide, "right", StringComparison.OrdinalIgnoreCase) == 0)
-            {
-                rbLeft.Checked = false;
-                rbRight.Checked = true;
-            }
-            else
-            {
-                rbRight.Checked = false;
-                rbLeft.Checked = true;
-            }
+            LoadDockValues();
 
             if (settings.BlackoutMonitor >= 0 && settings.BlackoutMonitor < cmbMonitor.Items.Count)
             {
@@ -4795,20 +5023,11 @@ internal static class BlackoutNative
             lblChimeVolVal.Text = settings.ChimeVolume.ToString() + "%";
 
             chkFocusBlackout.Checked = settings.FocusBlackout;
-            chkFocusMuteOthers.Checked = settings.FocusMuteOthers;
             chkFocusPauseChime.Checked = settings.FocusPauseChime;
             chkFocusHideDock.Checked = settings.FocusHideDock;
             chkFocusLaunchPrograms.Checked = settings.FocusLaunchPaths != null && settings.FocusLaunchPaths.Count > 0;
             numFocusMinutes.Value = settings.FocusMinutes;
             chkFocusAutoExit.Checked = settings.FocusAutoExit;
-
-            if (settings.FocusWhitelist != null)
-            {
-                for (int i = 0; i < settings.FocusWhitelist.Count; i++)
-                {
-                    lstWhitelist.Items.Add(settings.FocusWhitelist[i]);
-                }
-            }
 
             if (settings.FocusLaunchPaths != null)
             {
@@ -4823,12 +5042,12 @@ internal static class BlackoutNative
         {
             s.HotkeySummon = txtSummon.Text.Trim();
             s.HotkeyBlackout = txtBlackout.Text.Trim();
-            s.HotkeyMute = txtMute.Text.Trim();
             s.HotkeyDock = txtDock.Text.Trim();
             s.HotkeyFocus = txtFocus.Text.Trim();
 
             s.Opacity = (double)tbOpacity.Value / 100.0;
-            s.DockSide = rbRight.Checked ? "right" : "left";
+            PopulateDockSettings(s);
+            s.DockSide = s.DockEdge;
             s.BlackoutMonitor = cmbMonitor.SelectedIndex - 1;
 
             s.ChimeEnabled = chkChimeEnable.Checked;
@@ -4840,18 +5059,11 @@ internal static class BlackoutNative
             s.ChimeVolume = tbChimeVol.Value;
 
             s.FocusBlackout = chkFocusBlackout.Checked;
-            s.FocusMuteOthers = chkFocusMuteOthers.Checked;
             s.FocusPauseChime = chkFocusPauseChime.Checked;
             s.FocusHideDock = chkFocusHideDock.Checked;
             s.FocusLaunchPrograms = chkFocusLaunchPrograms.Checked;
             s.FocusMinutes = (int)numFocusMinutes.Value;
             s.FocusAutoExit = chkFocusAutoExit.Checked;
-
-            s.FocusWhitelist = new List<string>();
-            for (int i = 0; i < lstWhitelist.Items.Count; i++)
-            {
-                s.FocusWhitelist.Add(lstWhitelist.Items[i].ToString());
-            }
 
             s.FocusLaunchPaths = new List<string>();
             for (int i = 0; i < lstFocusLaunch.Items.Count; i++)
@@ -4863,13 +5075,13 @@ internal static class BlackoutNative
         private void OnSaveClick(object sender, EventArgs e)
         {
             if (string.IsNullOrEmpty(txtSummon.Text) || string.IsNullOrEmpty(txtBlackout.Text) ||
-                string.IsNullOrEmpty(txtMute.Text) || string.IsNullOrEmpty(txtDock.Text) || string.IsNullOrEmpty(txtFocus.Text))
+                string.IsNullOrEmpty(txtDock.Text) || string.IsNullOrEmpty(txtFocus.Text))
             {
                 MessageBox.Show("所有快捷鍵欄位皆不可為空。", "錯誤", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
-            List<string> keys = new List<string> { txtSummon.Text, txtBlackout.Text, txtMute.Text, txtDock.Text, txtFocus.Text };
+            List<string> keys = new List<string> { txtSummon.Text, txtBlackout.Text, txtDock.Text, txtFocus.Text };
             for (int i = 0; i < keys.Count; i++)
             {
                 for (int j = i + 1; j < keys.Count; j++)
@@ -5013,18 +5225,27 @@ public class ChimeEngine
         {
             try
             {
-                if (currentPlayer != null)
+                // SoundPlayer 無法調音量：先把 PCM 樣本依音量縮放再播，試聽與實際報時一致
+                MemoryStream scaled = WavVolume.ScaleWavFile(path, volumePercent);
+                if (scaled != null)
                 {
-                    currentPlayer.Stop();
-                    currentPlayer.Dispose();
+                    if (currentPlayer != null)
+                    {
+                        currentPlayer.Stop();
+                        currentPlayer.Dispose();
+                        currentPlayer = null;
+                    }
+                    if (currentStream != null) { currentStream.Dispose(); currentStream = null; }
+                    currentStream = scaled;
+                    currentPlayer = new SoundPlayer(currentStream);
+                    currentPlayer.Play();
+                    return true;
                 }
-                currentPlayer = new SoundPlayer(path);
-                currentPlayer.Play();
-                return true;
+                // 非 PCM wav：落到下方 MCI + setaudio volume
             }
             catch
             {
-                return false;
+                // 落到 MCI
             }
         }
     
@@ -5071,7 +5292,7 @@ public class ChimeEngine
             }
             else if (PlayCustomFile(path, volume))
             {
-                LastPlayStatus = "已播放自訂音效：" + Path.GetFileName(path);
+                LastPlayStatus = "已播放自訂音效：" + Path.GetFileName(path) + "（音量 " + volume + "%）";
                 return;
             }
             else

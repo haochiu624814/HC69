@@ -82,104 +82,225 @@ public class Settings
         }
     }
 
+    public string SettingsBackupPath()
+    {
+        try
+        {
+            string dir = Path.GetDirectoryName(SettingsPath());
+            return Path.Combine(dir, "settings.bak");
+        }
+        catch
+        {
+            return "settings.bak";
+        }
+    }
+
     public void Load()
     {
-        string path = SettingsPath();
-        if (!File.Exists(path))
+        int recognized;
+        Settings tmp = new Settings();
+        if (TryParseFile(SettingsPath(), tmp, out recognized))
         {
+            CopyFrom(tmp);
             return;
         }
+        // settings.txt 不存在或損壞：嘗試從備份還原，避免使用者設定遺失
+        Settings bak = new Settings();
+        if (TryParseFile(SettingsBackupPath(), bak, out recognized))
+        {
+            CopyFrom(bak);
+            ErrorLog.Stage("settings.txt 無法讀取，已從 settings.bak 還原設定（Dock 群組 " + Groups.Count + " 個）");
+            try { File.Copy(SettingsBackupPath(), SettingsPath(), true); } catch { }
+            return;
+        }
+        // 兩者皆無（首次啟動）：使用預設值
+    }
 
+    // 解析設定檔到 target；回傳是否成功（至少辨識到一個已知鍵），recognized 為辨識到的鍵數
+    public bool TryParseFile(string path, Settings target, out int recognized)
+    {
+        recognized = 0;
+        if (target == null || string.IsNullOrEmpty(path) || !File.Exists(path))
+        {
+            return false;
+        }
         try
         {
             string[] lines = File.ReadAllLines(path);
+            target.Groups = new List<ShortcutGroup>();
+            target.FocusLaunchPaths = new List<string>();
             ShortcutGroup currentGroup = null;
 
             for (int i = 0; i < lines.Length; i++)
             {
                 string line = lines[i];
-                if (string.IsNullOrEmpty(line))
-                {
-                    continue;
-                }
-
+                if (string.IsNullOrEmpty(line)) continue;
                 int idx = line.IndexOf('=');
-                if (idx < 0)
-                {
-                    continue;
-                }
-
+                if (idx < 0) continue;
                 string key = line.Substring(0, idx).Trim().ToLowerInvariant();
                 string val = line.Substring(idx + 1).Trim();
+                bool matched = true;
 
-                if (key == "hotkeysummon") HotkeySummon = val;
-                else if (key == "hotkeyblackout") HotkeyBlackout = val;
-                else if (key == "hotkeydock") HotkeyDock = val;
-                else if (key == "hotkeyfocus") HotkeyFocus = val;
-                else if (key == "opacity") double.TryParse(val, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out Opacity);
-                else if (key == "dockside") { DockSide = val; DockEdge = string.Compare(val, "left", StringComparison.OrdinalIgnoreCase) == 0 ? "Left" : "Right"; }
-                else if (key == "dockmonitor") int.TryParse(val, out DockMonitor);
-                else if (key == "dockedge") DockEdge = val;
-                else if (key == "dockoffsetalong") int.TryParse(val, out DockOffsetAlong);
-                else if (key == "dockoffsetedge") int.TryParse(val, out DockOffsetEdge);
-                else if (key == "dockalign") DockAlign = val;
-                else if (key == "dockiconsize") int.TryParse(val, out DockIconSize);
-                else if (key == "dockmagnify") bool.TryParse(val, out DockMagnify);
-                else if (key == "dockzoomsize") int.TryParse(val, out DockZoomSize);
-                else if (key == "dockautohide") bool.TryParse(val, out DockAutoHide);
-                else if (key == "dockopacity") double.TryParse(val, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out DockOpacity);
-                else if (key == "docktopmost") bool.TryParse(val, out DockTopmost);
-                else if (key == "docklock") bool.TryParse(val, out DockLock);
-                else if (key == "blackoutmonitor") int.TryParse(val, out BlackoutMonitor);
-                else if (key == "dockvisible") bool.TryParse(val, out DockVisible);
-                else if (key == "minix") int.TryParse(val, out MiniX);
-                else if (key == "miniy") int.TryParse(val, out MiniY);
-                else if (key == "chimeenabled") bool.TryParse(val, out ChimeEnabled);
-                else if (key == "chimehalfhour") bool.TryParse(val, out ChimeHalfHour);
-                else if (key == "chimeallday") bool.TryParse(val, out ChimeAllDay);
-                else if (key == "chimestart") ChimeStart = val;
-                else if (key == "chimeend") ChimeEnd = val;
-                else if (key == "chimesoundpath") ChimeSoundPath = val;
-                else if (key == "chimevolume") int.TryParse(val, out ChimeVolume);
-                else if (key == "focusblackout") bool.TryParse(val, out FocusBlackout);
-                else if (key == "focuspausechime") bool.TryParse(val, out FocusPauseChime);
-                else if (key == "focushidedock") bool.TryParse(val, out FocusHideDock);
-                else if (key == "focuslaunchprograms") bool.TryParse(val, out FocusLaunchPrograms);
-                else if (key == "focusminutes") int.TryParse(val, out FocusMinutes);
-                else if (key == "focusautoexit") bool.TryParse(val, out FocusAutoExit);
+                if (key == "hotkeysummon") target.HotkeySummon = val;
+                else if (key == "hotkeyblackout") target.HotkeyBlackout = val;
+                else if (key == "hotkeydock") target.HotkeyDock = val;
+                else if (key == "hotkeyfocus") target.HotkeyFocus = val;
+                else if (key == "opacity") double.TryParse(val, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out target.Opacity);
+                else if (key == "dockside") { target.DockSide = val; target.DockEdge = string.Compare(val, "left", StringComparison.OrdinalIgnoreCase) == 0 ? "Left" : "Right"; }
+                else if (key == "dockmonitor") int.TryParse(val, out target.DockMonitor);
+                else if (key == "dockedge") target.DockEdge = val;
+                else if (key == "dockoffsetalong") int.TryParse(val, out target.DockOffsetAlong);
+                else if (key == "dockoffsetedge") int.TryParse(val, out target.DockOffsetEdge);
+                else if (key == "dockalign") target.DockAlign = val;
+                else if (key == "dockiconsize") int.TryParse(val, out target.DockIconSize);
+                else if (key == "dockmagnify") bool.TryParse(val, out target.DockMagnify);
+                else if (key == "dockzoomsize") int.TryParse(val, out target.DockZoomSize);
+                else if (key == "dockautohide") bool.TryParse(val, out target.DockAutoHide);
+                else if (key == "dockopacity") double.TryParse(val, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out target.DockOpacity);
+                else if (key == "docktopmost") bool.TryParse(val, out target.DockTopmost);
+                else if (key == "docklock") bool.TryParse(val, out target.DockLock);
+                else if (key == "blackoutmonitor") int.TryParse(val, out target.BlackoutMonitor);
+                else if (key == "dockvisible") bool.TryParse(val, out target.DockVisible);
+                else if (key == "minix") int.TryParse(val, out target.MiniX);
+                else if (key == "miniy") int.TryParse(val, out target.MiniY);
+                else if (key == "chimeenabled") bool.TryParse(val, out target.ChimeEnabled);
+                else if (key == "chimehalfhour") bool.TryParse(val, out target.ChimeHalfHour);
+                else if (key == "chimeallday") bool.TryParse(val, out target.ChimeAllDay);
+                else if (key == "chimestart") target.ChimeStart = val;
+                else if (key == "chimeend") target.ChimeEnd = val;
+                else if (key == "chimesoundpath") target.ChimeSoundPath = val;
+                else if (key == "chimevolume") int.TryParse(val, out target.ChimeVolume);
+                else if (key == "focusblackout") bool.TryParse(val, out target.FocusBlackout);
+                else if (key == "focuspausechime") bool.TryParse(val, out target.FocusPauseChime);
+                else if (key == "focushidedock") bool.TryParse(val, out target.FocusHideDock);
+                else if (key == "focuslaunchprograms") bool.TryParse(val, out target.FocusLaunchPrograms);
+                else if (key == "focusminutes") int.TryParse(val, out target.FocusMinutes);
+                else if (key == "focusautoexit") bool.TryParse(val, out target.FocusAutoExit);
                 else if (key == "group")
                 {
                     currentGroup = new ShortcutGroup();
                     currentGroup.Name = val;
-                    Groups.Add(currentGroup);
+                    target.Groups.Add(currentGroup);
                 }
                 else if (key == "grouppath")
                 {
-                    if (currentGroup != null)
-                    {
-                        currentGroup.Paths.Add(val);
-                    }
+                    if (currentGroup != null) currentGroup.Paths.Add(val);
                 }
                 else if (key == "focuslaunch")
                 {
-                    FocusLaunchPaths.Add(val);
+                    target.FocusLaunchPaths.Add(val);
                 }
+                else matched = false;
+
+                if (matched) recognized++;
             }
-            if (Opacity < 0.2 || Opacity > 1.0 || double.IsNaN(Opacity)) Opacity = 0.88;
-            if (ChimeVolume < 0) ChimeVolume = 0;
-            if (ChimeVolume > 100) ChimeVolume = 100;
-            if (DockIconSize < 24) DockIconSize = 24;
-            if (DockIconSize > 96) DockIconSize = 96;
-            if (DockZoomSize < DockIconSize) DockZoomSize = DockIconSize;
-            if (DockZoomSize > 160) DockZoomSize = 160;
-            if (DockOpacity < 0.2 || DockOpacity > 1.0 || double.IsNaN(DockOpacity)) DockOpacity = 0.92;
-            if (DockEdge != "Top" && DockEdge != "Bottom" && DockEdge != "Left" && DockEdge != "Right") DockEdge = "Right";
-            if (DockAlign != "Center" && DockAlign != "Start" && DockAlign != "End") DockAlign = "Center";
-            DockSide = DockEdge;
+            if (target.Opacity < 0.2 || target.Opacity > 1.0 || double.IsNaN(target.Opacity)) target.Opacity = 0.88;
+            if (target.ChimeVolume < 0) target.ChimeVolume = 0;
+            if (target.ChimeVolume > 100) target.ChimeVolume = 100;
+            if (target.DockIconSize < 24) target.DockIconSize = 24;
+            if (target.DockIconSize > 96) target.DockIconSize = 96;
+            if (target.DockZoomSize < target.DockIconSize) target.DockZoomSize = target.DockIconSize;
+            if (target.DockZoomSize > 160) target.DockZoomSize = 160;
+            if (target.DockOpacity < 0.2 || target.DockOpacity > 1.0 || double.IsNaN(target.DockOpacity)) target.DockOpacity = 0.92;
+            if (target.DockEdge != "Top" && target.DockEdge != "Bottom" && target.DockEdge != "Left" && target.DockEdge != "Right") target.DockEdge = "Right";
+            if (target.DockAlign != "Center" && target.DockAlign != "Start" && target.DockAlign != "End") target.DockAlign = "Center";
+            target.DockSide = target.DockEdge;
+            return recognized > 0;
         }
         catch (Exception ex)
         {
-            ErrorLog.Write("設定檔讀取失敗，改用預設值", ex);
+            ErrorLog.Write("設定檔解析失敗：" + path, ex);
+            return false;
+        }
+    }
+
+    public void CopyFrom(Settings o)
+    {
+        if (o == null) return;
+        HotkeySummon = o.HotkeySummon;
+        HotkeyBlackout = o.HotkeyBlackout;
+        HotkeyDock = o.HotkeyDock;
+        HotkeyFocus = o.HotkeyFocus;
+        Opacity = o.Opacity;
+        DockSide = o.DockSide;
+        DockMonitor = o.DockMonitor;
+        DockEdge = o.DockEdge;
+        DockOffsetAlong = o.DockOffsetAlong;
+        DockOffsetEdge = o.DockOffsetEdge;
+        DockAlign = o.DockAlign;
+        DockIconSize = o.DockIconSize;
+        DockMagnify = o.DockMagnify;
+        DockZoomSize = o.DockZoomSize;
+        DockAutoHide = o.DockAutoHide;
+        DockOpacity = o.DockOpacity;
+        DockTopmost = o.DockTopmost;
+        DockLock = o.DockLock;
+        BlackoutMonitor = o.BlackoutMonitor;
+        DockVisible = o.DockVisible;
+        MiniX = o.MiniX;
+        MiniY = o.MiniY;
+        ChimeEnabled = o.ChimeEnabled;
+        ChimeHalfHour = o.ChimeHalfHour;
+        ChimeAllDay = o.ChimeAllDay;
+        ChimeStart = o.ChimeStart;
+        ChimeEnd = o.ChimeEnd;
+        ChimeSoundPath = o.ChimeSoundPath;
+        ChimeVolume = o.ChimeVolume;
+        FocusBlackout = o.FocusBlackout;
+        FocusPauseChime = o.FocusPauseChime;
+        FocusHideDock = o.FocusHideDock;
+        FocusLaunchPrograms = o.FocusLaunchPrograms;
+        FocusMinutes = o.FocusMinutes;
+        FocusAutoExit = o.FocusAutoExit;
+        FocusLaunchPaths = new List<string>(o.FocusLaunchPaths);
+        Groups = new List<ShortcutGroup>();
+        for (int i = 0; i < o.Groups.Count; i++)
+        {
+            ShortcutGroup g = new ShortcutGroup();
+            g.Name = o.Groups[i].Name;
+            g.Paths = new List<string>(o.Groups[i].Paths);
+            Groups.Add(g);
+        }
+    }
+
+    public bool ExportTo(string destPath)
+    {
+        try
+        {
+            Save();
+            File.Copy(SettingsPath(), destPath, true);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ErrorLog.Write("匯出設定失敗", ex);
+            return false;
+        }
+    }
+
+    public bool ImportFrom(string srcPath)
+    {
+        int recognized;
+        Settings tmp = new Settings();
+        if (!TryParseFile(srcPath, tmp, out recognized))
+        {
+            return false;
+        }
+        try
+        {
+            string path = SettingsPath();
+            if (File.Exists(path))
+            {
+                try { File.Copy(path, SettingsBackupPath(), true); } catch { }
+            }
+            File.Copy(srcPath, path, true);
+            CopyFrom(tmp);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ErrorLog.Write("匯入設定失敗", ex);
+            return false;
         }
     }
 
@@ -239,6 +360,8 @@ public class Settings
                 }
             }
 
+            // 覆寫前先備份上一版設定，損壞時可從 settings.bak 還原
+            try { if (File.Exists(path)) File.Copy(path, SettingsBackupPath(), true); } catch { }
             File.WriteAllLines(path, lines.ToArray());
         }
         catch
@@ -499,7 +622,7 @@ public static class NativeMethods
 
     public static class AppInfo
     {
-        public const string Version = "1.4";
+        public const string Version = "1.5";
     }
 
     public static class ErrorLog
@@ -905,7 +1028,7 @@ public static class AppIcon
         private bool hasMoved;
 
         private PictureBox pbIcon;
-        private Label lblClock;
+        private Label lblDateMini;
         private Label lblCpu;
         private Label lblRam;
         private Label lblFocus;
@@ -992,15 +1115,15 @@ public static class AppIcon
             SetupDragEvents(pbIcon);
             cardPanel.Controls.Add(pbIcon);
 
-            lblClock = new Label();
-            lblClock.Font = Theme.F(14f, true);
-            lblClock.ForeColor = Theme.TextMain;
-            lblClock.Location = new Point(62, 12);
-            lblClock.Size = new Size(120, 26);
-            lblClock.Text = "00:00:00";
-            lblClock.BackColor = Theme.Card;
-            SetupDragEvents(lblClock);
-            cardPanel.Controls.Add(lblClock);
+            lblDateMini = new Label();
+            lblDateMini.Font = Theme.F(11f, true);
+            lblDateMini.ForeColor = Theme.TextMain;
+            lblDateMini.Location = new Point(62, 14);
+            lblDateMini.Size = new Size(150, 24);
+            lblDateMini.Text = "";
+            lblDateMini.BackColor = Theme.Card;
+            SetupDragEvents(lblDateMini);
+            cardPanel.Controls.Add(lblDateMini);
 
             lblCpu = new Label();
             lblCpu.Font = Theme.F(9f, false);
@@ -1160,9 +1283,9 @@ public static class AppIcon
             }
         }
 
-        public void UpdateInfo(string clock, double cpu, double ram, string focusText, string chimeText)
+        public void UpdateInfo(string dateText, double cpu, double ram, string focusText, string chimeText)
         {
-            if (lblClock != null) lblClock.Text = clock;
+            if (lblDateMini != null) lblDateMini.Text = dateText;
 
             if (lblCpu != null)
             {
@@ -1590,7 +1713,6 @@ public class MainForm : Form
     private ContextMenuStrip trayMenu;
     private Timer timer;
 
-    private Label lblClock;
     private Label lblSysInfo;
     private Label lblCpu;
     private Label lblRam;
@@ -1690,7 +1812,6 @@ public class MainForm : Form
         this.BackColor = Theme.Bg;
         this.Font = Theme.F(10, false);
 
-        lblClock = new Label();
         lblSysInfo = new Label();
         lblCpu = new Label();
         lblRam = new Label();
@@ -1712,21 +1833,12 @@ public class MainForm : Form
         lblAppTitle.AutoSize = false;
         this.Controls.Add(lblAppTitle);
 
-        lblClock.Font = Theme.F(22, true);
-        lblClock.BackColor = Theme.Bg;
-        lblClock.ForeColor = Theme.TextMain;
-        lblClock.Location = new System.Drawing.Point(16, 32);
-        lblClock.Size = new System.Drawing.Size(300, 44);
-        lblClock.Text = "--:--:--";
-        lblClock.AutoSize = false;
-        this.Controls.Add(lblClock);
-
         lblDate = new Label();
-        lblDate.Font = Theme.F(9, false);
+        lblDate.Font = Theme.F(15, true);
         lblDate.BackColor = Theme.Bg;
-        lblDate.ForeColor = Theme.TextSub;
-        lblDate.Location = new System.Drawing.Point(18, 76);
-        lblDate.Size = new System.Drawing.Size(250, 20);
+        lblDate.ForeColor = Theme.TextMain;
+        lblDate.Location = new System.Drawing.Point(16, 38);
+        lblDate.Size = new System.Drawing.Size(320, 30);
         lblDate.AutoSize = false;
         this.Controls.Add(lblDate);
 
@@ -1777,7 +1889,6 @@ public class MainForm : Form
         ShowPage(0);
         this.ResumeLayout(true);
         lblAppTitle.BringToFront();
-        lblClock.BringToFront();
         lblDate.BringToFront();
         btnSettings.BringToFront();
     }
@@ -1785,8 +1896,8 @@ public class MainForm : Form
     private Panel CreatePagePanel()
     {
         Panel p = new Panel();
-        p.Location = new System.Drawing.Point(16, 106);
-        p.Size = new System.Drawing.Size(408, 560);
+        p.Location = new System.Drawing.Point(16, 76);
+        p.Size = new System.Drawing.Size(408, 590);
         p.BackColor = Color.Transparent;
         p.Visible = false;
         this.Controls.Add(p);
@@ -1990,7 +2101,7 @@ public class MainForm : Form
     {
         CardPanel cardSetMain = new CardPanel();
         cardSetMain.Location = new System.Drawing.Point(0, 0);
-        cardSetMain.Size = new System.Drawing.Size(408, 300);
+        cardSetMain.Size = new System.Drawing.Size(408, 196);
         pageSettings.Controls.Add(cardSetMain);
 
         Label lblSetTitle = new Label();
@@ -2024,7 +2135,7 @@ public class MainForm : Form
         cardSetMain.Controls.Add(btnFullSet);
 
         CardPanel cardHotkey = new CardPanel();
-        cardHotkey.Location = new System.Drawing.Point(0, 312);
+        cardHotkey.Location = new System.Drawing.Point(0, 208);
         cardHotkey.Size = new System.Drawing.Size(408, 180);
         pageSettings.Controls.Add(cardHotkey);
 
@@ -2044,6 +2155,109 @@ public class MainForm : Form
         lblHint.Text = "快捷鍵清單載入中...";
         lblHint.AutoSize = false;
         cardHotkey.Controls.Add(lblHint);
+
+        CardPanel cardBackup = new CardPanel();
+        cardBackup.Location = new System.Drawing.Point(0, 400);
+        cardBackup.Size = new System.Drawing.Size(408, 150);
+        pageSettings.Controls.Add(cardBackup);
+
+        Label lblBackupTitle = new Label();
+        lblBackupTitle.Text = "設定備份";
+        lblBackupTitle.Font = Theme.F(11, true);
+        lblBackupTitle.ForeColor = Theme.TextMain;
+        lblBackupTitle.Location = new System.Drawing.Point(16, 14);
+        lblBackupTitle.Size = new System.Drawing.Size(376, 24);
+        lblBackupTitle.AutoSize = false;
+        cardBackup.Controls.Add(lblBackupTitle);
+
+        Label lblBackupDesc = new Label();
+        lblBackupDesc.Text = "設定（含 Dock 程式）存在 %AppData%\\DeskConsole\\settings.txt，與程式分開，更新 exe 不會遺失；每次儲存自動備份 settings.bak。";
+        lblBackupDesc.Font = Theme.F(9, false);
+        lblBackupDesc.ForeColor = Theme.TextSub;
+        lblBackupDesc.Location = new System.Drawing.Point(16, 42);
+        lblBackupDesc.Size = new System.Drawing.Size(376, 44);
+        lblBackupDesc.AutoSize = false;
+        cardBackup.Controls.Add(lblBackupDesc);
+
+        Button btnExport = new Button();
+        btnExport.Text = "匯出設定";
+        btnExport.Font = Theme.F(11, true);
+        btnExport.BackColor = Theme.Card;
+        btnExport.ForeColor = Theme.TextMain;
+        btnExport.FlatStyle = FlatStyle.Flat;
+        btnExport.FlatAppearance.BorderColor = Theme.CardBorder;
+        btnExport.Location = new System.Drawing.Point(16, 92);
+        btnExport.Size = new System.Drawing.Size(184, 44);
+        btnExport.Click += OnExportSettings;
+        cardBackup.Controls.Add(btnExport);
+
+        Button btnImport = new Button();
+        btnImport.Text = "匯入設定";
+        btnImport.Font = Theme.F(11, true);
+        btnImport.BackColor = Theme.Card;
+        btnImport.ForeColor = Theme.TextMain;
+        btnImport.FlatStyle = FlatStyle.Flat;
+        btnImport.FlatAppearance.BorderColor = Theme.CardBorder;
+        btnImport.Location = new System.Drawing.Point(208, 92);
+        btnImport.Size = new System.Drawing.Size(184, 44);
+        btnImport.Click += OnImportSettings;
+        cardBackup.Controls.Add(btnImport);
+    }
+
+    private void OnExportSettings(object sender, EventArgs e)
+    {
+        try
+        {
+            using (SaveFileDialog dlg = new SaveFileDialog())
+            {
+                dlg.Filter = "DeskConsole 設定檔 (*.txt)|*.txt|所有檔案 (*.*)|*.*";
+                dlg.FileName = "DeskConsole-settings.txt";
+                dlg.Title = "匯出設定";
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                if (settings.ExportTo(dlg.FileName))
+                {
+                    MessageBox.Show(this, "設定已匯出到：\n" + dlg.FileName, "DeskConsole", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                else
+                {
+                    MessageBox.Show(this, "匯出失敗，請確認儲存位置可寫入。", "DeskConsole", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            ErrorLog.Write("匯出設定例外", ex);
+        }
+    }
+
+    private void OnImportSettings(object sender, EventArgs e)
+    {
+        try
+        {
+            using (OpenFileDialog dlg = new OpenFileDialog())
+            {
+                dlg.Filter = "DeskConsole 設定檔 (*.txt)|*.txt|所有檔案 (*.*)|*.*";
+                dlg.Title = "匯入設定";
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                DialogResult confirm = MessageBox.Show(this,
+                    "匯入將取代目前設定（目前設定會自動備份為 settings.bak）。\n確定要匯入嗎？",
+                    "DeskConsole", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                if (confirm != DialogResult.Yes) return;
+                if (settings.ImportFrom(dlg.FileName))
+                {
+                    OnSettingsSaved();
+                    MessageBox.Show(this, "設定匯入完成，Dock 群組 " + settings.Groups.Count + " 個已載入。", "DeskConsole", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                else
+                {
+                    MessageBox.Show(this, "這個檔案不是有效的 DeskConsole 設定檔，目前設定未變更。", "DeskConsole", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            ErrorLog.Write("匯入設定例外", ex);
+        }
     }
 
     private void ShowPage(int index)
@@ -2314,7 +2528,7 @@ public class MainForm : Form
         try
         {
             if (miniBlock == null || miniBlock.IsDisposed || !miniBlock.Visible) return;
-            miniBlock.UpdateInfo(DateTime.Now.ToString("HH:mm"),
+            miniBlock.UpdateInfo(DateTime.Now.ToString("yyyy/MM/dd dddd"),
                 lastCpu, lastRam,
                 lblFocusStatus != null ? lblFocusStatus.Text : "",
                 lblChimeStatus != null ? lblChimeStatus.Text : "");
@@ -2410,7 +2624,6 @@ public class MainForm : Form
     private void OnTimerTick(object sender, EventArgs e)
     {
         DateTime now = DateTime.Now;
-        lblClock.Text = now.ToString("HH:mm:ss");
         if (lblDate != null) lblDate.Text = now.ToString("yyyy/MM/dd dddd");
 
         double cpu = 0.0;

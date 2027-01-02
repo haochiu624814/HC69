@@ -622,7 +622,7 @@ public static class NativeMethods
 
     public static class AppInfo
     {
-        public const string Version = "1.5";
+        public const string Version = "1.6";
     }
 
     public static class ErrorLog
@@ -2407,7 +2407,7 @@ public class MainForm : Form
         {
             int id = m.WParam.ToInt32();
             if (id == HOTKEY_SUMMON) ToggleConsole();
-            else if (id == HOTKEY_BLACKOUT) { Blackout.Toggle(settings); ShowFeedback(Blackout.IsActive ? "黑屏已開啟" : "黑屏已關閉"); }
+            else if (id == HOTKEY_BLACKOUT) { Blackout.Toggle(settings); ShowFeedback(Blackout.LastDescription); }
             else if (id == HOTKEY_DOCK) ToggleDock();
             else if (id == HOTKEY_FOCUS) ToggleFocus();
         }
@@ -2471,7 +2471,7 @@ public class MainForm : Form
                 miniBlock = new MiniBlockForm(settings,
                     delegate { RestoreConsole(); },
                     delegate { OpenSettings(); },
-                    delegate { Blackout.Toggle(settings); },
+                    delegate { Blackout.Toggle(settings); ShowFeedback(Blackout.LastDescription); },
                     delegate { ToggleFocus(); },
                     delegate { ExitApp(); });
             }
@@ -2570,6 +2570,7 @@ public class MainForm : Form
     private void OnBtnBlackout(object sender, EventArgs e)
     {
         Blackout.Toggle(settings);
+        ShowFeedback(Blackout.LastDescription);
     }
 
     private void OnBtnDock(object sender, EventArgs e)
@@ -2924,6 +2925,7 @@ public class MainForm : Form
     private void OnTrayBlackout(object sender, EventArgs e)
     {
         Blackout.Toggle(settings);
+        ShowFeedback(Blackout.LastDescription);
     }
 
     private void OnTrayDock(object sender, EventArgs e)
@@ -2999,195 +3001,340 @@ public class MainForm : Form
 }
 
 internal static class BlackoutNative
+{
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+    public static extern int GetClassName(IntPtr hWnd, System
+.Text.StringBuilder lpClassName, int nMaxCount);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT
     {
-        [DllImport("user32.dll")]
-        public static extern IntPtr GetForegroundWindow();
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
 
-        [DllImport("user32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
-
-        [StructLayout(LayoutKind.Sequential)]
-        public struct RECT
+        public Rectangle ToRectangle()
         {
-            public int Left;
-            public int Top;
-            public int Right;
-            public int Bottom;
+            return new Rectangle(Left, Top, Right - Left, Bottom - Top);
         }
     }
 
-    public static class Blackout
+    public static bool IsDesktopShell(IntPtr hWnd)
     {
-        private static BlackoutForm current;
-
-        public static bool IsActive
+        if (hWnd == IntPtr.Zero)
         {
-            get { return current != null && !current.IsDisposed; }
+            return true;
         }
 
-        public static void Toggle(Settings s)
+        System.Text.StringBuilder sb = new System.Text.StringBuilder(256);
+        if (GetClassName(hWnd, sb, sb.Capacity) > 0)
         {
-            if (IsActive)
+            string className = sb.ToString();
+            if (className == "Progman" || className == "WorkerW" || className == "Shell_TrayWnd")
             {
-                HideIfShown();
-            }
-            else
-            {
-                ShowForFocus(s);
+                return true;
             }
         }
+        return false;
+    }
+}
 
-        public static void ShowForFocus(Settings s)
+public static class Blackout
+{
+    private static BlackoutForm currentForm;
+    private static string lastDescription = "黑屏已關閉";
+    private static Timer testTimer;
+
+    public static bool IsActive
+    {
+        get { return currentForm != null && !currentForm.IsDisposed; }
+    }
+
+    public static string LastDescription
+    {
+        get { return lastDescription; }
+        private set { lastDescription = value; }
+    }
+
+    public static void Toggle(Settings s)
+    {
+        if (IsActive)
         {
-            if (IsActive)
+            HideIfShown();
+        }
+        else
+        {
+            ShowForFocus(s);
+        }
+    }
+
+    public static void ShowForFocus(Settings s)
+    {
+        try
+        {
+            HideIfShown();
+
+            Screen[] screens = Screen.AllScreens;
+            if (screens == null || screens.Length == 0)
             {
+                LastDescription = "黑屏失敗：找不到任何螢幕";
+                ErrorLog.Stage(LastDescription);
                 return;
             }
 
-            Screen targetScreen = null;
-            if (s.BlackoutMonitor >= 0 && s.BlackoutMonitor < Screen.AllScreens.Length)
+            int length = screens.Length;
+            Rectangle[] bounds = new Rectangle[length];
+            bool[] primary = new bool[length];
+            for (int i = 0; i < length; i++)
             {
-                targetScreen = Screen.AllScreens[s.BlackoutMonitor];
-            }
-            else
-            {
-                targetScreen = PickAutoScreen();
+                bounds[i] = screens[i].Bounds;
+                primary[i] = screens[i].Primary;
             }
 
-            current = new BlackoutForm(targetScreen);
-            current.Show();
+            IntPtr fgHwnd = BlackoutNative.GetForegroundWindow();
+            Rectangle? fgRect = null;
+            if (!BlackoutNative.IsDesktopShell(fgHwnd))
+            {
+                BlackoutNative.RECT nativeRect;
+                if (BlackoutNative.GetWindowRect(fgHwnd, out nativeRect))
+                {
+                    fgRect = nativeRect.ToRectangle();
+                }
+            }
+
+            int setting = (s != null) ? s.BlackoutMonitor : -1;
+            int chosenIndex = ChooseScreenIndex(bounds, primary, setting, fgRect);
+
+            if (chosenIndex < 0 || chosenIndex >= length)
+            {
+                chosenIndex = 0;
+            }
+
+            string modeStr = (setting >= 0) ? ("固定螢幕 " + setting) : "自動模式";
+            string fgStr = fgRect.HasValue ? ("前景視窗 " + fgRect.Value.ToString()) : "無前景視窗";
+            ErrorLog.Stage("黑屏啟動 - 模式: " + modeStr + ", 選中索引: " + chosenIndex + ", 前景: " + fgStr);
+
+            Rectangle targetBounds = bounds[chosenIndex];
+            currentForm = new BlackoutForm(targetBounds);
+            currentForm.FormClosed += delegate(object sender, FormClosedEventArgs e)
+            {
+                currentForm = null;
+                LastDescription = "黑屏已關閉";
+            };
+
+            currentForm.Show();
+
+            Screen chosenScreen = screens[chosenIndex];
+            LastDescription = "黑屏：螢幕 " + (chosenIndex + 1) + "（" + chosenScreen.Bounds.Width + "x" + chosenScreen.Bounds.Height + " @ (" + chosenScreen.Bounds.X + "," + chosenScreen.Bounds.Y + "）";
         }
-
-        public static void HideIfShown()
+        catch (Exception ex)
         {
+            ErrorLog.Write("Blackout.ShowForFocus 發生例外", ex);
+            LastDescription = "黑屏失敗：" + ex.Message;
+            currentForm = null;
+        }
+    }
+
+    public static void HideIfShown()
+    {
+        try
+        {
+            if (testTimer != null)
+            {
+                testTimer.Stop();
+                testTimer.Dispose();
+                testTimer = null;
+            }
+
             if (IsActive)
             {
-                current.Close();
-                current = null;
+                currentForm.Close();
+                currentForm = null;
             }
+            LastDescription = "黑屏已關閉";
         }
-
-        private static Screen PickAutoScreen()
+        catch (Exception ex)
         {
-            Rectangle fgRect = Rectangle.Empty;
-            bool hasFg = false;
-            try
-            {
-                IntPtr hwnd = BlackoutNative.GetForegroundWindow();
-                if (hwnd != IntPtr.Zero)
-                {
-                    BlackoutNative.RECT r;
-                    if (BlackoutNative.GetWindowRect(hwnd, out r))
-                    {
-                        fgRect = new Rectangle(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
-                        hasFg = true;
-                    }
-                }
-            }
-            catch (Exception)
-            {
-            }
-
-            if (hasFg)
-            {
-                Screen fullScreenMatch = null;
-                for (int i = 0; i < Screen.AllScreens.Length; i++)
-                {
-                    Screen scr = Screen.AllScreens[i];
-                    Rectangle inter = Rectangle.Intersect(scr.Bounds, fgRect);
-                    long interArea = (long)inter.Width * inter.Height;
-                    long scrArea = (long)scr.Bounds.Width * scr.Bounds.Height;
-                    if (scrArea > 0 && ((double)interArea / scrArea) >= 0.95)
-                    {
-                        fullScreenMatch = scr;
-                        break;
-                    }
-                }
-
-                if (fullScreenMatch != null)
-                {
-                    for (int i = 0; i < Screen.AllScreens.Length; i++)
-                    {
-                        Screen scr = Screen.AllScreens[i];
-                        if (!scr.Equals(fullScreenMatch) && !scr.Primary)
-                        {
-                            return scr;
-                        }
-                    }
-
-                    for (int i = 0; i < Screen.AllScreens.Length; i++)
-                    {
-                        Screen scr = Screen.AllScreens[i];
-                        if (!scr.Equals(fullScreenMatch))
-                        {
-                            return scr;
-                        }
-                    }
-
-                    return fullScreenMatch;
-                }
-            }
-
-            for (int i = 0; i < Screen.AllScreens.Length; i++)
-            {
-                Screen scr = Screen.AllScreens[i];
-                if (!scr.Primary)
-                {
-                    return scr;
-                }
-            }
-
-            return Screen.PrimaryScreen;
+            ErrorLog.Write("Blackout.HideIfShown 發生例外", ex);
+            LastDescription = "黑屏關閉失敗：" + ex.Message;
+            currentForm = null;
         }
     }
 
-    public class BlackoutForm : Form
+    public static void TestShow(int monitorSetting)
     {
-        private Label lblHint;
-
-        public BlackoutForm(Screen screen)
+        try
         {
-            FormBorderStyle = FormBorderStyle.None;
-            BackColor = Color.Black;
-            TopMost = true;
-            ShowInTaskbar = false;
-            Bounds = screen.Bounds;
-            KeyPreview = true;
+            HideIfShown();
 
-            lblHint = new Label();
-            lblHint.Text = "按 Esc、快捷鍵或雙擊滑鼠離開黑屏";
-            lblHint.ForeColor = Color.FromArgb(60, 60, 60);
-            lblHint.BackColor = Color.Transparent;
-            lblHint.AutoSize = true;
-            lblHint.Font = new Font("Microsoft JhengHei", 12f, FontStyle.Regular);
-            
-            lblHint.Location = new Point((Bounds.Width - 300) / 2, Bounds.Height - 80);
-            Controls.Add(lblHint);
+            Settings tempSettings = new Settings();
+            tempSettings.BlackoutMonitor = monitorSetting;
 
-            KeyDown += OnFormKeyDown;
-            DoubleClick += OnFormDoubleClick;
-            lblHint.DoubleClick += OnFormDoubleClick;
-            FormClosed += OnFormClosedEvent;
+            ShowForFocus(tempSettings);
+
+            testTimer = new Timer();
+            testTimer.Interval = 3000;
+            testTimer.Tick += delegate(object sender, EventArgs e)
+            {
+                if (testTimer != null)
+                {
+                    testTimer.Stop();
+                    testTimer.Dispose();
+                    testTimer = null;
+                }
+                HideIfShown();
+            };
+            testTimer.Start();
+        }
+        catch (Exception ex)
+        {
+            ErrorLog.Write("Blackout.TestShow 發生例外", ex);
+            LastDescription = "測試黑屏失敗：" + ex.Message;
+        }
+    }
+
+    public static int ChooseScreenIndex(Rectangle[] bounds, bool[] primary, int setting, Rectangle? fgRect)
+    {
+        if (bounds == null || bounds.Length == 0)
+        {
+            return -1;
         }
 
-        private void OnFormKeyDown(object sender, KeyEventArgs e)
+        int length = bounds.Length;
+
+        if (setting >= 0 && setting < length)
         {
-            if (e.KeyCode == Keys.Escape)
+            return setting;
+        }
+
+        if (fgRect.HasValue)
+        {
+            Rectangle fg = fgRect.Value;
+            int coveredIndex = -1;
+            double maxCoverage = 0.0;
+
+            for (int i = 0; i < length; i++)
             {
-                Close();
+                Rectangle screenRect = bounds[i];
+                Rectangle intersect = Rectangle.Intersect(fg, screenRect);
+                if (intersect.Width > 0 && intersect.Height > 0)
+                {
+                    long intersectArea = (long)intersect.Width * intersect.Height;
+                    long screenArea = (long)screenRect.Width * screenRect.Height;
+                    double coverage = (double)intersectArea / screenArea;
+                    if (coverage >= maxCoverage)
+                    {
+                        maxCoverage = coverage;
+                        coveredIndex = i;
+                    }
+                }
+            }
+
+            if (coveredIndex >= 0 && maxCoverage >= 0.95)
+            {
+                for (int i = 0; i < length; i++)
+                {
+                    if (i != coveredIndex && !primary[i])
+                    {
+                        return i;
+                    }
+                }
+
+                for (int i = 0; i < length; i++)
+                {
+                    if (i != coveredIndex)
+                    {
+                        return i;
+                    }
+                }
+
+                return coveredIndex;
             }
         }
 
-        private void OnFormDoubleClick(object sender, EventArgs e)
+        for (int i = 0; i < length; i++)
         {
-            Close();
+            if (!primary[i])
+            {
+                return i;
+            }
         }
 
-        private void OnFormClosedEvent(object sender, FormClosedEventArgs e)
+        return 0;
+    }
+}
+
+public class BlackoutForm : Form
+{
+    private Rectangle targetBounds;
+    private Label tipLabel;
+
+    public BlackoutForm(Rectangle targetBounds)
+    {
+        this.targetBounds = targetBounds;
+        this.StartPosition = FormStartPosition.Manual;
+        this.FormBorderStyle = FormBorderStyle.None;
+        this.TopMost = true;
+        this.ShowInTaskbar = false;
+        this.BackColor = Color.Black;
+        this.KeyPreview = true;
+
+        this.Location = targetBounds.Location;
+        this.Size = targetBounds.Size;
+
+        tipLabel = new Label();
+        tipLabel.Text = "按 Esc、快捷鍵或雙擊滑鼠離開黑屏";
+        tipLabel.ForeColor = Color.FromArgb(70, 70, 70);
+        tipLabel.BackColor = Color.Transparent;
+        tipLabel.Font = new Font("Microsoft JhengHei", 12f, FontStyle.Regular);
+        tipLabel.AutoSize = true;
+        tipLabel.DoubleClick += delegate(object sender, EventArgs e) { this.Close(); };
+
+        this.Controls.Add(tipLabel);
+        this.DoubleClick += delegate(object sender, EventArgs e) { this.Close(); };
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        this.Bounds = targetBounds;
+        CenterTipLabel();
+        this.Activate();
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        CenterTipLabel();
+    }
+
+    private void CenterTipLabel()
+    {
+        if (tipLabel != null)
         {
+            int x = (this.ClientSize.Width - tipLabel.Width) / 2;
+            int y = this.ClientSize.Height - tipLabel.Height - 40;
+            tipLabel.Location = new Point(x > 0 ? x : 0, y > 0 ? y : 0);
         }
     }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.KeyCode == Keys.Escape)
+        {
+            this.Close();
+        }
+    }
+}
 
     public class GroupEditForm : Form
     {
@@ -4896,6 +5043,27 @@ internal static class BlackoutNative
                 cmbMonitor.Items.Add(sText);
             }
             tp.Controls.Add(cmbMonitor);
+            y += 35;
+
+            Button btnTestBlackout = new Button();
+            btnTestBlackout.Text = "測試黑屏（3 秒）";
+            btnTestBlackout.Location = new Point(150, y);
+            btnTestBlackout.Size = new Size(150, 30);
+            btnTestBlackout.BackColor = Color.FromArgb(45, 45, 48);
+            btnTestBlackout.ForeColor = Color.White;
+            btnTestBlackout.FlatStyle = FlatStyle.Flat;
+            btnTestBlackout.Click += delegate
+            {
+                Blackout.TestShow(cmbMonitor.SelectedIndex - 1);
+            };
+            tp.Controls.Add(btnTestBlackout);
+
+            Label lblTestHint = new Label();
+            lblTestHint.Text = "依上方選擇黑屏 3 秒後自動還原";
+            lblTestHint.Location = new Point(310, y + 6);
+            lblTestHint.AutoSize = true;
+            lblTestHint.ForeColor = Color.FromArgb(160, 160, 165);
+            tp.Controls.Add(lblTestHint);
         }
 
         private void BuildChimeTab(TabPage tp)
